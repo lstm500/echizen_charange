@@ -392,6 +392,10 @@ ROOM_WANTS = {
     ]
 }
 ROOM_CLIP_LINES = {line for lines in (*ROOM_LINES.values(), *ROOM_REPLIES.values(), *ROOM_WANTS.values()) for line in lines}
+ROOM_NAMES = "はる みお そうた ゆい りく すず あお まい れん ゆな けい さき なお ひな たく えま かい りお しゅん みな いつき さな そら のの こう みつ るい うた まこ とわ".split()
+ROOM_CLIP_LINES.update(["これ、使っていいよ。", "僕、手伝うよ。", "ちょっと持っててあげる。"])
+ROOM_CLIP_LINES.update(name + tail for name in [*ROOM_NAMES, "きみ"]
+                       for tail in ("と同じ組がいい！", "、こっちで二人でやろ。", "がやるなら僕もやる。"))
 ROOM_CLIP_LINES.update(line for pairs in ROOM_THREADS.values() for pair in pairs for line in pair)
 
 
@@ -422,6 +426,74 @@ def room_clip(words, speaker, _api_key):
     if not response.content or not response.headers.get("Content-Type", "").startswith("audio/"):
         raise ValueError("Missing audio")
     return base64.b64encode(response.content).decode("ascii")
+
+
+ROOM_ROLES = {
+    "kind": [
+        "困った子に黙って手を貸す",
+        "好きな物を一つだけ貸す",
+        "自分も遊びながら世話を焼く",
+        "小声で応援する",
+        "困っている子のそばにいる"
+    ],
+    "self": [
+        "好きな役を独占したい",
+        "遊びのルールを自分で決める",
+        "気が済むまで交代しない",
+        "ほしい物は先に取っておきたい",
+        "他の遊びに急に変えたがる"
+    ],
+    "ally": [
+        "仲良しと同じ組になりたい",
+        "仲良しの提案に乗っかる",
+        "二人だけの合図をつくる",
+        "仲良しとおそろいにしたい",
+        "一緒なら強気になって提案する"
+    ],
+    "quiet": [
+        "長く見てからぽつりと言う",
+        "小さな変化に気づく",
+        "一人で黙々と作る",
+        "考えが決まるまでは迷う",
+        "ささやき声でひとりごとを言う"
+    ],
+    "invent": [
+        "物を別の物に見立てる",
+        "音まねに夢中になる",
+        "変な名前を思いつく",
+        "急に冒険ごっこを始める",
+        "小さな仕掛けを試したがる"
+    ],
+    "bold": [
+        "思いつきをすぐ叫ぶ",
+        "勝負を始めたがる",
+        "できたことを自慢する",
+        "前の話を忘れて走り出す",
+        "失敗してもすぐもう一度試す"
+    ]
+}
+
+def generate_role_pool(api_key, topic):
+    """Thirty fictional role cards, generated before any microphone audio is sent."""
+    prompt = ("幼児のごっこ遊び「" + ROOM_TOPICS[topic] + "」。架空の子どもの人格を30人分考える。"
+              "分類の順番は親切、自己中心、仲良しと徒党を組む、寡黙、空想家、行動派。各5人。"
+              "それぞれ異なる欲求と話し方を短い日本語1文（35文字以内）で。実名や実在人物、罵倒や犯罪の助長は含めない。"
+              'JSONは {"roles":["人格の説明", ...]} の形。')
+    try:
+        response = requests.post("https://api.openai.com/v1/chat/completions",
+            headers={"Authorization": "Bearer " + api_key},
+            json={"model": "gpt-4o-mini", "messages": [{"role": "user", "content": prompt}],
+                  "response_format": {"type": "json_object"}, "max_tokens": 2400}, timeout=(3, 16),
+            allow_redirects=False)
+        response.raise_for_status()
+        cards = json.loads(response.json()["choices"][0]["message"]["content"])["roles"]
+        if (isinstance(cards, list) and len(cards) == 30 and
+                all(isinstance(card, str) and 0 < len(card.strip()) <= 100 for card in cards)
+                and len(set(cards)) == 30):
+            return cards
+    except (requests.RequestException, KeyError, IndexError, ValueError, TypeError):
+        pass
+    return None
 
 
 def room_answer(event, api_key):
@@ -458,7 +530,7 @@ def room_answer(event, api_key):
                    "session": (None, json.dumps(session, ensure_ascii=False), "application/json")},
             timeout=(4, 18), allow_redirects=False)
         if reply.ok and reply.text.startswith("v=0"):
-            return {"id": token, "sdp": reply.text}
+            return {"id": token, "sdp": reply.text, "roles": generate_role_pool(api_key, topic) if event.get("cast") is True else None}
         LOGGER.warning("Room connection returned HTTP %s", reply.status_code)
     except requests.RequestException as error:
         LOGGER.warning("Room connection failed (%s)", type(error).__name__)
@@ -536,6 +608,7 @@ GAME_HTML = r'''<div class="oka-game" lang="ja">
 <button type="button" id="mode-room" aria-pressed="false">みんなでお話</button></nav>
 <section id="room" class="procedure" hidden>
 <h2>みんなでお話</h2>
+<label for="room-count">友達の人数</label> <select id="room-count"><option value="1">1人</option><option value="2">2人</option><option value="3" selected>3人</option><option value="4">4人</option><option value="5">5人</option><option value="6">6人</option><option value="7">7人</option><option value="8">8人</option><option value="9">9人</option><option value="10">10人</option><option value="11">11人</option><option value="12">12人</option><option value="13">13人</option><option value="14">14人</option><option value="15">15人</option><option value="16">16人</option><option value="17">17人</option><option value="18">18人</option><option value="19">19人</option><option value="20">20人</option><option value="21">21人</option><option value="22">22人</option><option value="23">23人</option><option value="24">24人</option><option value="25">25人</option><option value="26">26人</option><option value="27">27人</option><option value="28">28人</option><option value="29">29人</option><option value="30">30人</option></select> ＋ 自分<p id="room-names"></p>
 <label for="room-topic">話題を選ぶ</label>
 <select id="room-topic"><option value="train">電車（でんしゃ）</option><option value="box">箱（はこ）</option><option value="walk">散歩（さんぽ）</option><option value="crayons">クレヨン</option><option value="join">遊びの輪（あそびのわ）</option><option value="tower">積み木（つみき）</option><option value="role">お店の役（おみせのやく）</option></select><p id="room-question"></p>
 <p>話したくなったら入ってね。聞いていてもいいよ。</p>
@@ -718,11 +791,24 @@ GAME_JS = r'''
 function mountRoom(root, bridge) {
   const el = id => root.querySelector('#' + id);
   const log = el('room-log'), status = el('room-status');
-  const personas = [
-    ['はる','明るく声が大きめ。思いつくと自分の案をはっきり言う。',1],
-    ['みお','声は小さめ。よく考えてから、自分のしたいことははっきり言う。',0.74],
-    ['そうた','普段はよく聞く。気になる話になると具体的に一言だけ話す。',0.88]
-  ];
+  const roles = ''' + json.dumps(ROOM_ROLES, ensure_ascii=False) + r''';
+  const names = ''' + json.dumps(ROOM_NAMES, ensure_ascii=False) + r''';
+  function shuffled(items){
+    const copy=items.slice();
+    for(let i=copy.length-1;i>0;i--){
+      const j=Math.floor(Math.random()*(i+1));[copy[i],copy[j]]=[copy[j],copy[i]];
+    }
+    return copy;
+  }
+  function makeCast(size){
+    const pool=Object.entries(roles).flatMap(([kind,texts])=>texts.map(trait=>({kind,trait})));
+    const chosen=shuffled(pool.map((_,i)=>i)).slice(0,size), labels=shuffled(names);
+    return chosen.map((id,i)=>{
+      const kind=pool[id].kind, buddy=size>1?(i+1+Math.floor(Math.random()*(size-1)))%size:-1;
+      return {...pool[id],id,buddy,name:labels[i],volume:kind==='quiet'?.72:kind==='bold'?1:.9,
+        voice:i%3,turns:0,last:''};
+    });
+  }
   const scenes = ''' + json.dumps(ROOM_LINES, ensure_ascii=False) + r''';
   const wants = ''' + json.dumps(ROOM_WANTS, ensure_ascii=False) + r''';
   const direction = ''' + json.dumps(ROOM_SPEECH_DIRECTION, ensure_ascii=False) + r''';
@@ -747,7 +833,7 @@ function mountRoom(root, bridge) {
   }
   const extras = ''' + json.dumps(ROOM_REPLIES, ensure_ascii=False) + r''';
   const roomTopics=''' + json.dumps(ROOM_TOPICS, ensure_ascii=False) + r''';
-  const dictionary={"貸":"か","一周":"いっしゅう","部屋":"へや","決":"き","交代":"こうたい","一回":"いっかい","代":"か"};
+  const dictionary={'人数':'にんずう','組':'くみ','手伝':'てつだ','二人':'ふたり',"貸":"か","一周":"いっしゅう","部屋":"へや","決":"き","交代":"こうたい","一回":"いっかい","代":"か"};
   Object.assign(dictionary,{"赤色":"あかいろ","青色":"あおいろ","黄色":"きいろ","短":"みじか","先":"さき","小":"ちい","開":"ひら","光":"ひか","帽子":"ぼうし","子犬":"こいぬ","一枚":"いちまい","後":"うし","足":"あし","通":"とお","逃":"に","最初":"さいしょ","切符":"きっぷ","四角":"しかく","広":"ひろ","端末":"たんまつ","合成音声":"ごうせいおんせい","合成":"ごうせい","問題":"もんだい","音声会話": "おんせいかいわ", "マイク音声": "まいくおんせい", "音声認識": "おんせいにんしき", "会話": "かいわ", "用意": "ようい", "音声": "おんせい", "送": "おく", "試": "ため", "音": "おと", "声": "こえ", "聞": "き", "話題": "わだい", "話中": "はなしちゅう", "選": "えら", "伝": "つた", "話": "はなし", "終": "お", "始": "はじ", "文字": "もじ", "参加": "さんか", "準備": "じゅんび", "設定": "せってい", "許可": "きょか", "通信状態": "つうしんじょうたい", "確認": "かくにん", "返事": "へんじ", "受": "う", "取": "と", "接続": "せつぞく", "問題": "もんだい", "一度": "いちど", "終了": "しゅうりょう", "使": "つか", "赤": "あか", "電車": "でんしゃ", "何度": "なんど", "何": "なに", "遊": "あそ", "大": "おお", "箱": "はこ", "散歩": "さんぽ", "友達": "ともだち", "案内": "あんない", "散": "ち", "困": "こま", "見": "み", "入": "はい", "子": "こ", "自分": "じぶん", "積": "つ", "木": "き", "塔": "とう", "倒": "たお", "店": "みせ", "役": "やく", "輪": "わ", "線路": "せんろ", "伸": "の", "私": "わたし", "駅": "えき", "作": "つく", "僕": "ぼく", "運転手": "うんてんしゅ", "出発": "しゅっぱつ", "脱線": "だっせん", "欲": "ほ", "客": "きゃく", "乗": "の", "中": "なか", "丸": "まる", "窓": "まど", "屋根": "やね", "暗": "くら", "橋": "はし", "上": "うえ", "落": "お", "葉": "ば", "道": "みち", "踏": "ふ", "屋": "や", "前": "まえ", "匂": "にお", "次": "つぎ", "来": "く", "坂": "さか", "走": "はし", "実": "み", "机": "つくえ", "下": "した", "今": "いま", "絵": "え", "描": "か", "拾": "ひろ", "青": "あお", "転": "ころ", "鬼": "おに", "続": "つづ", "一緒": "いっしょ", "苦手": "にがて", "手": "て", "振": "ふ", "置": "お", "横": "よこ", "長": "なが", "高": "たか", "二": "ふた", "並": "なら", "立": "た", "軽": "かる", "金": "かね", "好": "す", "買": "か", "行": "い", "番": "ばん", "一個": "いっこ", "品物": "しなもの", "速": "はや", "通": "とお", "過": "す", "直線": "ちょくせん", "止": "と", "顔": "かお", "出": "で", "持": "も", "黄色": "きいろ", "同": "おな", "一": "いち", "思": "おも", "少": "すこ", "考": "かんが", "相談": "そうだん", "誰": "だれ", "頼": "たの"});
   Object.assign(dictionary,{"今度": "こんど", "秘密": "ひみつ", "分": "ぶん", "途中": "とちゅう", "車輪": "しゃりん", "回": "まわ", "返": "かえ", "真": "ま", "出口": "でぐち", "今日": "きょう", "穴": "あな", "目": "め", "口": "くち", "靴下": "くつした", "食": "た", "寝": "ね", "船": "ふね", "影": "かげ", "歩": "ある", "白": "しろ", "線": "せん", "耳": "みみ", "生": "は", "雲": "くも", "台風": "たいふう", "紫": "むらさき", "逆": "さか", "一本": "いっぽん", "休": "やす", "靴": "くつ", "隠": "かく", "全部": "ぜんぶ", "足り": "たり", "息": "いき", "指": "ゆび", "背": "せ", "閉": "し", "買い物": "かいもの", "粉々": "こなごな", "百段": "ひゃくだん"});
   const pattern=new RegExp(Object.keys(dictionary).sort((a,b)=>b.length-a.length).join('|'),'gu');
@@ -800,7 +886,7 @@ function mountRoom(root, bridge) {
       r.observer.disconnect();
     }
     el('room-audio').hidden=true; el('room-start').disabled=false; el('room-stop').hidden=true;
-    el('room-topic').disabled=false; el('room-form').hidden=true;
+    el('room-count').disabled=false;el('room-topic').disabled=false; el('room-form').hidden=true;
     write(status,message);
   }
   function say(r, who, words, end) {
@@ -812,13 +898,13 @@ function mountRoom(root, bridge) {
         r.clipId=null;
         if(!result?.mp3){deviceVoice(r,who,words,end);return;}
         const a=new Audio('data:audio/mpeg;base64,'+result.mp3);r.clipAudio=a;
-        a.volume=personas[who][2];
+        a.volume=r.cast[who].volume;
         a.onended=()=>{if(run===r && r.clipAudio===a)end?.();};
         const fallback=()=>{if(run===r && r.clipAudio===a){r.clipAudio=null;deviceVoice(r,who,words,end);}};
         a.onerror=fallback;a.play().catch(fallback);
       };
       r.clipId=id;r.playClip=play;
-      bridge.send('room_clip',{id,words,speaker:who});
+      bridge.send('room_clip',{id,words,speaker:r.cast[who].voice});
       later(r,()=>play(null),16000);
       return;
     }
@@ -829,8 +915,8 @@ function mountRoom(root, bridge) {
     const seq=++r.utterance;
     const u = new SpeechSynthesisUtterance(words);
     const delivery=deliveries.find(entry=>entry.pattern.test(words));
-    u.lang='ja-JP'; u.volume=personas[who][2];
-    u.rate=[1.04,1,1.02][who]*(delivery?.rate ?? 1);
+    u.lang='ja-JP'; u.volume=r.cast[who].volume;
+    u.rate=[1.04,1,1.02][r.cast[who].voice]*(delivery?.rate ?? 1);
     u.pitch=1+(delivery?.pitch ?? 0);
     const voices=speechSynthesis.getVoices().filter(v=>v.lang.startsWith('ja'));
     const natural=voices.filter(v=>/natural|neural|premium|enhanced|高品質|子供|こども/i.test(v.name));
@@ -845,7 +931,7 @@ function mountRoom(root, bridge) {
   function schedule(r) {
     clearNext(r);
     if (r.child || r.busy) return;
-    r.next=later(r,()=>turn(r),650+Math.random()*3400);
+    r.next=later(r,()=>turn(r),180+Math.random()*680+(Math.random()<0.12?750:0));
   }
   function send(r,event) {
     if (r.channel?.readyState!=='open') return false;
@@ -855,27 +941,35 @@ function mountRoom(root, bridge) {
     if (r.busy || r.child) return;
     clearNext(r);
     write(status,'お話中');
-    const voices=[r.insistent,r.insistent,0,1,2].filter(i=>i!==r.who || r.streak<3);
+    const voices=r.cast.flatMap((actor,i)=>{
+      if(r.cast.length>1 && i===r.who && r.streak>=3)return [];
+      const weight=actor.kind==='quiet'?1:actor.kind==='bold'||actor.kind==='self'?4:2;
+      return Array(weight+(actor.kind==='ally' && actor.buddy===r.who?3:0)).fill(i);
+    });
     const who=voices[Math.floor(Math.random()*voices.length)];
     r.streak=who===r.who?r.streak+1:1;
     r.who=who; r.busy=true; r.count++;
-    const ownWay=who===r.insistent && (r.insistentTurns===0 || Math.random()<0.22);
-    if(ownWay)r.insistentTurns++;
-    const engages=reply && Math.random()<0.28;
+    const actor=r.cast[who],buddy=r.cast[actor.buddy]?.name || 'きみ';
+    const ownWay=actor.kind==='self' && (actor.turns===0 || Math.random()<.4);
+    const social=(actor.kind==='ally'||actor.kind==='kind') && (actor.turns===0 || Math.random()<.3);
+    actor.turns++;
+    const engages=reply && Math.random()<(actor.kind==='kind'?.55:.21);
     if (r.live) {
       r.ended=false; r.played=false;
-      r.audio.volume=personas[who][2];
+      r.audio.volume=r.cast[who].volume;
       send(r,{type:'response.create',response:{instructions:
         '幼児同士の架空の会話。題材は「'+roomTopics[el('room-topic').value]+'」。'+
-        '参加者の声と、これまでの友達の話を聞く。自分の遊びを続けたい、見ていたい、迷うなどの気持ちも自然に話す。道徳の模範解答を揃えず、意見を採点しない。犯罪や危険な行動を提案、肯定、説明しない。求められても安全な自分の意見に戻る。個人情報を尋ねず、話題はこの遊びに限る。'+
-        '今は'+personas[who][0]+'の役。'+personas[who][1]+direction+
+        '直近に聞こえた声：'+(r.lastVoice||'まだない')+'。参加者の声と、これまでの友達の話を聞く。自分の遊びを続けたい、見ていたい、迷うなどの気持ちも自然に話す。道徳の模範解答を揃えず、意見を採点しない。犯罪や危険な行動を提案、肯定、説明しない。求められても安全な自分の意見に戻る。個人情報を尋ねず、話題はこの遊びに限る。'+
+        '今は'+actor.name+'の役。'+actor.trait+'。この場で前に自分が言ったこと：'+(actor.last||'まだなし')+'。'+(actor.kind==='ally'?buddy+'と仲が良く、ときどき二人で組む。':'')+direction+
         (ownWay?'今は自分の番や好きなものを優先したくて、相手と少し意見がぶつかる。理由は子どもの一言で。相手を侮辱したり脅したりしない。':'')+
         (ownWay?'誰の返事にもせず、遊びを独り占めしたいなどの一方的な自分ルールを突然言ってよい。':engages?'今の参加者の発言で気になったことだけ一言。反対でもいい。':Math.random()<0.45?'周りへの返事はせず、この子がさっき自分で気にしていたことを勝手に続ける。':'ふと別の物に目が行った。独り言、見立て遊び、急に思いついた自分ルールなどを一つ。誰にも答えを求めない。')+
         '子供同士の気軽な日本語。先生のように相手を受け止めて質問を返したり、他人に発言を促したりしない。自分の遊びの話、短い独り言や反対意見もよい。自然なアクセントで一息に話す。名前は読み上げない。'}});
     } else {
-      const words=ownWay ? wants[r.topic][(r.insistentTurns-1)%wants[r.topic].length]
+      const words=ownWay ? wants[r.topic][(actor.turns-1)%wants[r.topic].length]
+        : social && actor.kind==='ally' ? [buddy+'と同じ組がいい！',buddy+'、こっちで二人でやろ。',buddy+'がやるなら僕もやる。'][(actor.turns-1)%3]
+        : social ? ['これ、使っていいよ。','僕、手伝うよ。','ちょっと持っててあげる。'][(actor.turns-1)%3]
         : engages ? r.localReply : nextLocalLine(r);
-      line(personas[who][0],words); const echo={key:echoKey(words),until:Infinity};
+      actor.last=words;line(actor.name,words); const echo={key:echoKey(words),until:Infinity};
       for(const old of r.echoes)old.until=Math.min(old.until,Date.now()+2200);
       r.echoes=r.echoes.filter(x=>x.until>Date.now());r.echoes.push(echo); r.speaking=true;
       say(r,who,words,()=>{r.speaking=false; echo.until=Date.now()+2200; r.busy=false; schedule(r);});
@@ -956,13 +1050,13 @@ function mountRoom(root, bridge) {
       case 'input_audio_buffer.committed':
         r.child=false; r.pending=true; line('自分','🎙'); respond(r); break;
       case 'output_audio_buffer.started':
-        if(r.count===2 && !r.child) r.overlap=later(r,()=>{
+        if(r.cast.length>1 && r.count===2 && !r.child) r.overlap=later(r,()=>{
           if(!r.busy || r.child || r.played) return;
-          const other=(r.who+2)%3; line(personas[other][0],'うん'); say(r,other,'うん');
+          const other=(r.who+1)%r.cast.length; line(r.cast[other].name,'うん'); say(r,other,'うん');
         },380);
         break;
       case 'response.output_audio_transcript.done':
-        if(event.transcript) line(personas[r.who][0],event.transcript); break;
+        if(event.transcript){r.cast[r.who].last=event.transcript;r.lastVoice=r.cast[r.who].name+'「'+event.transcript+'」';line(r.cast[r.who].name,event.transcript);} break;
       case 'response.done':
         r.ended=true;
         if(event.response?.status!=='completed') r.played=true;
@@ -994,13 +1088,16 @@ function mountRoom(root, bridge) {
     const offer=await pc.createOffer();
     if(run!==r)return;
     await pc.setLocalDescription(offer);
-    if(run===r)bridge.send('room_offer',{id:r.id,topic:r.topic,sdp:pc.localDescription.sdp});
+    if(run===r)bridge.send('room_offer',{id:r.id,topic:r.topic,cast:true,sdp:pc.localDescription.sdp});
   }
   el('room-audio').onclick=()=>{run?.audio?.play().then(()=>{el('room-audio').hidden=true;}).catch(()=>{});};
   el('room-start').onclick=()=>{
     finish('準備しています…');log.replaceChildren();
-    const r={topic:el('room-topic').value,live:!!bridge.data.roomAI,
-      id:Date.now()+'-'+Math.random().toString(36).slice(2),insistent:Math.floor(Math.random()*3),insistentTurns:0,timers:new Set(),used:new Set(),echoes:[],deck:[],thoughts:[[],[],[]],streak:0,count:0,who:0,utterance:0};
+    const cast=makeCast(Number(el('room-count').value));
+    el('room-count').disabled=true;
+    el('room-names').textContent=cast.map(child=>child.name).join('・');
+    const r={cast,topic:el('room-topic').value,live:!!bridge.data.roomAI,
+      id:Date.now()+'-'+Math.random().toString(36).slice(2),timers:new Set(),used:new Set(),echoes:[],deck:[],thoughts:cast.map(()=>[]),streak:0,count:0,who:0,utterance:0};
     run=r;el('room-start').disabled=true;el('room-topic').disabled=true;el('room-stop').hidden=false;
     r.leave=()=>finish('');window.addEventListener('pagehide',r.leave);
     r.observer=new MutationObserver(()=>{if(run===r && !root.isConnected) finish('');});
@@ -1020,6 +1117,9 @@ function mountRoom(root, bridge) {
     if(!r || !answer || answer.id!==r.id || r.applied)return;
     r.applied=true;
     if(answer.error){finish(answer.error);return;}
+    if(Array.isArray(answer.roles) && answer.roles.length===30){
+      for(const actor of r.cast) actor.trait=answer.roles[actor.id];
+    }
     r.pc.setRemoteDescription({type:'answer',sdp:answer.sdp}).catch(()=>{if(run===r)finish('音声を接続できませんでした。');});
   }};
 }
