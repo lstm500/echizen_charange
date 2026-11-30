@@ -1,4 +1,5 @@
 """Streamlit app for 大岡越前チャレンジ「赤い電車」."""
+import json
 import logging
 import os
 from urllib.parse import urlsplit
@@ -75,6 +76,58 @@ def save_completion(config, event):
     return {"attempt_id": attempt_id, "status": status}
 
 
+ROOM_TOPICS = {
+    "crayons": "クレヨンが ちらばって、ともだちが こまっている。それを みて どうする？",
+    "join": "あそびに はいれず、こまっている子が いる。それを みて どうする？",
+    "tower": "じぶんの つみきの とうが なんども たおれる。どうする？",
+    "role": "やりたかった おみせのやくを、ともだちも やりたい。どうする？",
+    "train": "あかい でんしゃで、なにをして あそぶ？",
+    "box": "おおきな はこで、なにをして あそぶ？",
+    "walk": "さんぽで ともだちを あんないするなら、どこ？",
+}
+
+
+def room_answer(event, api_key):
+    """Exchange a browser SDP offer for an answer without exposing the API key."""
+    if not isinstance(event, dict) or not api_key:
+        return None
+    token, topic, offer = (event.get(k) for k in ("id", "topic", "sdp"))
+    if not isinstance(token, str) or len(token) > 80:
+        return None
+    failed = {"id": token, "error": "AIの会話につなげませんでした。設定を確認して、もう一度お試しください。"}
+    if not isinstance(topic, str) or topic not in ROOM_TOPICS or not isinstance(offer, str):
+        return failed
+    if len(offer) > 64000 or not offer.startswith("v=0") or "m=audio " not in offer:
+        return failed
+    session = {
+        "type": "realtime", "model": "gpt-realtime",
+        "instructions": (
+            "幼児が自由に意見を出す遊び。題材は「" + ROOM_TOPICS[topic] + "」。"
+            "その都度指定された一人の友達役として、日本語で短く自然な一言だけ話す。"
+            "司会や先生にならない。自己紹介、採点、説教、勝敗、個人情報の質問は不要。"
+            "直前の友達や参加者の具体的な言葉を受け、自分自身の思いや理由も言う。"
+            "犯罪や危険行為を提案・肯定・具体化しない。様子を見る、自分の遊びを続けるなどの意見も認める。困りごとでも唯一の正解や美談を押しつけない。自分が困る題材では一人称で話す。子どもの考えを決めつけず、聞こえなかった場合だけ短く聞き返す。"
+            "沈黙を急かさず、質問攻めにしない。参加者の台詞を代弁しない。"
+        ),
+        "audio": {"input": {"turn_detection": {"type": "server_vad", "threshold": 0.4,
+                    "prefix_padding_ms": 400, "silence_duration_ms": 850,
+                    "create_response": False, "interrupt_response": True}},
+                  "output": {"voice": "shimmer"}},
+    }
+    try:
+        reply = requests.post("https://api.openai.com/v1/realtime/calls",
+            headers={"Authorization": f"Bearer {api_key}"},
+            files={"sdp": (None, offer, "application/sdp"),
+                   "session": (None, json.dumps(session, ensure_ascii=False), "application/json")},
+            timeout=(4, 18), allow_redirects=False)
+        if reply.ok and reply.text.startswith("v=0"):
+            return {"id": token, "sdp": reply.text}
+        LOGGER.warning("Room connection returned HTTP %s", reply.status_code)
+    except requests.RequestException as error:
+        LOGGER.warning("Room connection failed (%s)", type(error).__name__)
+    return failed
+
+
 def main():
     st.set_page_config(page_title="大岡越前チャレンジ｜赤い電車", page_icon="🚂", layout="wide")
     st.html("""
@@ -84,6 +137,16 @@ def main():
         </style>
     """)
     config = supabase_config()
+
+    api_key = setting("OPENAI_API_KEY")
+    room_enabled = bool(api_key and setting("OKA_ROOM_AI_ENABLED").lower() == "true")
+
+    def on_room_offer():
+        state = st.session_state.get(GAME_KEY) or {}
+        offer = state.get("room_offer")
+        previous = st.session_state.get("oka_room_answer") or {}
+        if room_enabled and isinstance(offer, dict) and offer.get("id") != previous.get("id"):
+            st.session_state["oka_room_answer"] = room_answer(offer, api_key)
 
     def on_completion():
         component_state = st.session_state.get(GAME_KEY)
@@ -101,7 +164,9 @@ def main():
     )
     game(
         key=GAME_KEY,
-        data={"saveEnabled": config is not None, "result": st.session_state.get(SAVE_KEY)},
+        data={"saveEnabled": config is not None, "result": st.session_state.get(SAVE_KEY),
+              "roomAI": room_enabled, "roomAnswer": st.session_state.get("oka_room_answer")},
+        on_room_offer_change=on_room_offer,
         on_completion_change=on_completion,
     )
 
@@ -109,6 +174,18 @@ def main():
 GAME_HTML = r'''<div class="oka-game" lang="ja">
 <header><div class="bar"><span class="brand">大岡越前チャレンジ</span><label><input id="voice" type="checkbox" checked> 読み上げ</label></div></header>
 <main>
+<nav class="controls" aria-label="あそびをえらぶ" style="margin-bottom:14px">
+<button type="button" id="mode-case" aria-pressed="true">赤い電車の さいてい</button>
+<button type="button" id="mode-room" aria-pressed="false">みんなで おはなし</button></nav>
+<section id="room" class="procedure" hidden>
+<h2>みんなで おはなし</h2>
+<label for="room-topic">なにを はなす？</label>
+<select id="room-topic"><option value="train">あかい でんしゃで、なにをして あそぶ？</option><option value="box">おおきな はこで、なにをして あそぶ？</option><option value="walk">さんぽで ともだちを あんないするなら、どこ？</option><option value="crayons">クレヨンが ちらばって、ともだちが こまっている。それを みて どうする？</option><option value="join">あそびに はいれず、こまっている子が いる。それを みて どうする？</option><option value="tower">じぶんの つみきの とうが なんども たおれる。どうする？</option><option value="role">やりたかった おみせのやくを、ともだちも やりたい。どうする？</option></select>
+<p>はなしたくなったら、いつでも はいってね。きいていても いいよ。</p>
+<p id="room-kind"></p><div class="controls"><button class="primary" id="room-start">マイクで はじめる</button><button id="room-stop" hidden>おわる</button><button id="room-audio" hidden>声をきく</button></div>
+<p id="room-status" role="status"></p><div id="room-log" role="log"></div>
+<form id="room-form" hidden><label for="room-text">もじで はなす</label><div class="controls"><input id="room-text" maxlength="300"><button>つたえる</button></div></form>
+</section><div id="case-screen">
 <section class="case" aria-labelledby="case-title">
   <div><small>第1話</small><h1 id="case-title">赤い電車は、どっちが先？</h1><p>赤い電車のおもちゃが一つ。はるも、そうたも「ぼくが先に使いたい」と言っています。二人に話を聞いて、どうするか決めてください。</p></div>
   <div class="art" aria-hidden="true"><div class="rail"></div><div class="toy"><i></i><i></i><i></i></div></div>
@@ -208,11 +285,12 @@ GAME_HTML = r'''<div class="oka-game" lang="ja">
     </details>
   </div>
 </section>
-</main>
+</div></main>
 </div>
 '''
 
 GAME_CSS = r'''
+#room{padding:clamp(14px,4vw,28px)}#room-topic,#room-text{font:inherit;max-width:100%;min-height:44px}#room-log{max-height:36vh;overflow:auto}#room-log p{margin:.4em 0}#room-kind{font-size:.85em}nav button[aria-pressed=true]{background:#1d4640;color:white}
 .oka-game{color-scheme:light;--ink:#163934;--paper:#f8f4e9;--white:#fffdf7;--line:#dcd8c9;--red:#a63831;--soft:#52655e;--gold:#f4ce7f}
 *{box-sizing:border-box}.oka-game{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 system-ui,"Hiragino Sans",Meiryo,sans-serif}
 button,input,textarea{font:inherit}button{cursor:pointer;border:1px solid var(--line);background:var(--white);color:var(--ink);border-radius:8px;min-height:44px;padding:8px 14px;font-weight:700}button:disabled{opacity:.55;cursor:default}button:hover:not(:disabled){border-color:var(--ink)}:focus-visible{outline:3px solid #ad5631;outline-offset:3px}[hidden]{display:none!important}
@@ -280,6 +358,228 @@ rt{font-size:.62em;line-height:1}
 '''
 
 GAME_JS = r'''
+function mountRoom(root, bridge) {
+  const el = id => root.querySelector('#' + id);
+  const log = el('room-log'), status = el('room-status');
+  const personas = [
+    ['はる','明るく声が大きめ。思いつくと自分の案をはっきり言う。',1],
+    ['みお','声は小さめ。よく考えてから、自分のしたいことははっきり言う。',0.74],
+    ['そうた','普段はよく聞く。気になる話になると具体的に一言だけ話す。',0.88]
+  ];
+  const scenes = {
+    crayons:['ぼく、つくえのしたにいったのをひろうよ。','わたしなら、どれをひろおうかってきくかな。','ぼくはいま、かいてるえをしあげたいな。'],
+    join:['いっしょにあそぼうって、ぼくからよぶよ！','わたしは、みてたいときもあるよ。どっちかなあ。','ぼくは、なんていえばいいかわからないから、すこしみてる。'],
+    tower:['ぼく、もういっかい、したをおっきくしてつむ！','わたしは、どこがぐらぐらするか、ゆっくりみたい。','ぼくはだれかにささえてもらって、ためしたい。'],
+    role:['ぼく、レジをやりたかったって、まずいってみる。','わたしもレジがいいな。ふたつあったらどうかな。','ぼくなら、おきゃくさんもやってみたい。'],
+    train:['ながいせんろをつくって、ずーっとはしらせたい！','ぼく、えきでおきゃくさんをのせたい。','えきかあ。ぼくはきっぷをつくってみたいな。'],
+    box:['バスにしようよ！ ここにまどをつけたいな。','わたしは、くらいおうちにしてみたい。','くらいおうち？ ライトをもってはいりたいな。'],
+    walk:['ぼく、でんしゃがみえるはしにいきたい！','わたしは、はっぱのいっぱいあるみちがいいな。','はっぱって、ふむとどんなおとがするかな。']
+  };
+  let run = null;
+  const later = (r, fn, ms) => {
+    const id = setTimeout(() => {r.timers.delete(id); if (run === r) fn();},ms);
+    r.timers.add(id); return id;
+  };
+  function clearNext(r) {clearTimeout(r.next); r.timers.delete(r.next);}
+  function line(name, words) {
+    const p = document.createElement('p');
+    p.textContent = name + '　' + words;
+    log.append(p); log.scrollTop = log.scrollHeight;
+  }
+  function finish(message) {
+    const r = run;
+    run = null;
+    if (r) {
+      for (const id of r.timers) clearTimeout(id);
+      r.rec?.abort(); r.pc?.close();
+      r.stream?.getTracks().forEach(t=>t.stop());
+      if (r.audio) {r.audio.pause(); r.audio.srcObject=null;}
+      window.speechSynthesis?.cancel();
+      window.removeEventListener('pagehide', r.leave);
+      r.observer.disconnect();
+    }
+    el('room-audio').hidden=true; el('room-start').disabled=false; el('room-stop').hidden=true;
+    el('room-topic').disabled=false; el('room-form').hidden=true;
+    status.textContent=message;
+  }
+  function say(r, who, words, end) {
+    if (!window.speechSynthesis) {end?.(); return;}
+    const seq=++r.utterance;
+    const u = new SpeechSynthesisUtterance(words);
+    u.lang='ja-JP'; u.volume=personas[who][2]; u.rate=[1.04,.91,1][who];
+    u.pitch=[1.13,1.23,1.03][who];
+    const voices=speechSynthesis.getVoices().filter(v=>v.lang.startsWith('ja'));
+    if (voices.length) u.voice=voices[who % voices.length];
+    let done=false;
+    u.onend=u.onerror=()=>{if (!done && run===r && r.utterance===seq) {done=true; end?.();}};
+    speechSynthesis.speak(u);
+  }
+  function schedule(r) {
+    clearNext(r);
+    if (r.count >= r.limit || r.child || r.busy) return;
+    r.next=later(r,()=>turn(r),r.count===1 ? 2000 : 4300);
+  }
+  function send(r,event) {
+    if (r.channel?.readyState!=='open') return false;
+    r.channel.send(JSON.stringify(event)); return true;
+  }
+  function turn(r, reply=false) {
+    if (r.busy || r.child || (!reply && r.count>=r.limit)) return;
+    clearNext(r);
+    status.textContent='おはなし中。いつでも はいってね。';
+    const who=reply ? (r.who+1)%3 : r.count%3;
+    r.who=who; r.busy=true; r.count++;
+    if (r.live) {
+      r.ended=false; r.played=false;
+      r.audio.volume=personas[who][2];
+      send(r,{type:'response.create',response:{instructions:
+        '幼児同士の架空の会話。題材は「'+el('room-topic').selectedOptions[0].textContent+'」。'+
+        '参加者の声と、これまでの友達の話を聞く。自分の遊びを続けたい、見ていたい、迷うなどの気持ちも自然に話す。道徳の模範解答を揃えず、意見を採点しない。犯罪や危険な行動を提案、肯定、説明しない。求められても安全な自分の意見に戻る。個人情報を尋ねず、話題はこの遊びに限る。'+
+        '今は'+personas[who][0]+'の役。'+personas[who][1]+
+        (reply?'今の参加者の発言を受けて、一言返す。':'さっきの会話を受け、この題材で自分のしたいことを一言。')+
+        '名前を読み上げない。日本語で一文。'}});
+    } else {
+      const words=reply ? r.localReply : scenes[r.topic][who];
+      line(personas[who][0],words); r.echo=words.replace(/[\s、。！？!?]/g,''); r.echoUntil=Infinity; r.speaking=true;
+      say(r,who,words,()=>{r.speaking=false; r.echoUntil=Date.now()+900; r.busy=false; schedule(r);});
+    }
+  }
+  function respond(r) {
+    if (!r.pending || r.busy || r.child) return;
+    r.pending=false; turn(r,true);
+  }
+  function endTurn(r) {
+    if (!r.ended || !r.played) return;
+    r.busy=false;
+    if (r.pending) respond(r); else schedule(r);
+  }
+  function interrupt(r) {
+    clearNext(r); clearTimeout(r.overlap); r.child=true;
+    window.speechSynthesis?.cancel();
+    status.textContent='きいているよ…';
+  }
+  function textTurn(r,words) {
+    clearNext(r); line('じぶん',words);
+    if (r.live) {
+      if (r.busy) {
+        if (!r.ended) send(r,{type:'response.cancel'});
+        send(r,{type:'output_audio_buffer.clear'});
+      }
+      send(r,{type:'conversation.item.create',item:{type:'message',role:'user',
+        content:[{type:'input_text',text:words}]}});
+      r.pending=true; respond(r);
+    } else {
+      window.speechSynthesis?.cancel();
+      r.speaking=false; r.busy=false; r.child=false;
+      const replies = [
+        [/みてる|見てる|見守|みまも|様子|ようす|みてい|見てい/, 'そばでみているんだね。ぼくもちょっとまってみようかな。'],
+        [/たのむ|頼む|きいて|聞いて|相談|そうだん/, 'だれかといっしょにかんがえるのもいいね。'],
+        [/じぶんで|自分で|ためす|試す/, 'じぶんでやってみたいんだ。どこからためしてみる？'],
+        [/バス|ばす|まど|窓/, 'まどからなにがみえるか、そうぞうしちゃった。'],
+        [/くらい|暗い|ライト|らいと/, 'なかにはいったら、どんなかんじかな。']
+      ];
+      r.localReply=replies.find(([pattern])=>pattern.test(words))?.[1] ||
+        (r.count%2 ? 'そうおもったんだ。もうすこしきいてみたいな。' : 'わたしはいま、どんなかんじかかんがえてる。');
+      turn(r,true);
+    }
+  }
+  function local(r) {
+    const Rec=window.SpeechRecognition || window.webkitSpeechRecognition;
+    el('room-form').hidden=false;
+    if (Rec) {
+      const rec=new Rec(); r.rec=rec; rec.lang='ja-JP'; rec.continuous=true;
+      rec.onresult=e=>{
+        if(run!==r) return;
+        for(let i=e.resultIndex;i<e.results.length;i++){
+          const words=e.results[i][0].transcript.trim();
+          if(e.results[i].isFinal && words && !(Date.now()<r.echoUntil && r.echo?.includes(words.replace(/[\s、。！？!?]/g,'')))) textTurn(r,words);
+        }
+      };
+      rec.onend=()=>{if(run===r && !r.micFailed) later(r,startMic,300);};
+      rec.onerror=e=>{if(run===r && !['no-speech','aborted'].includes(e.error)){
+        r.micFailed=true; status.textContent='マイクを使えません。したのらんから はなせるよ。';
+      }};
+      function startMic(){try{rec.start();}catch{r.micFailed=true;status.textContent='マイクを使えません。文字で参加できます。';}}
+      startMic();
+    }
+    status.textContent=Rec?'おはなし中。いつでも はなしてね。':'文字で参加できます。';
+    turn(r);
+  }
+  function notice(r,event) {
+    if(run!==r) return;
+    switch(event.type) {
+      case 'input_audio_buffer.speech_started': interrupt(r); break;
+      case 'input_audio_buffer.speech_stopped': r.child=false; break;
+      case 'input_audio_buffer.committed':
+        r.child=false; r.pending=true; line('じぶん','🎙'); respond(r); break;
+      case 'output_audio_buffer.started':
+        if(r.count===2 && !r.child) r.overlap=later(r,()=>{
+          if(!r.busy || r.child || r.played) return;
+          const other=(r.who+2)%3; line(personas[other][0],'うん'); say(r,other,'うん');
+        },380);
+        break;
+      case 'response.output_audio_transcript.done':
+        if(event.transcript) line(personas[r.who][0],event.transcript); break;
+      case 'response.done':
+        r.ended=true;
+        if(event.response?.status!=='completed') r.played=true;
+        if(event.response?.status==='failed'){finish('AIの返事を受け取れませんでした。もう一度はじめてね。');break;}
+        endTurn(r); break;
+      case 'output_audio_buffer.stopped':
+      case 'output_audio_buffer.cleared': r.played=true; clearTimeout(r.overlap); endTurn(r); break;
+      case 'error':
+        if(!['response_cancel_not_active','output_audio_buffer_clearing_failed'].includes(event.error?.code))
+          finish('会話の接続に問題がありました。もう一度はじめてね。');
+        break;
+    }
+  }
+  async function live(r) {
+    const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    if(run!==r){stream.getTracks().forEach(t=>t.stop());return;}
+    r.stream=stream;
+    const pc=new RTCPeerConnection(); r.pc=pc;
+    const audio=document.createElement('audio'); r.audio=audio; audio.autoplay=true;
+    pc.ontrack=e=>{audio.srcObject=e.streams[0] || new MediaStream([e.track]);audio.play().catch(()=>{
+      if(run===r) {el('room-audio').hidden=false;status.textContent='「声をきく」をおしてね。';}
+    });};
+    stream.getTracks().forEach(t=>pc.addTrack(t,stream));
+    const channel=pc.createDataChannel('oai-events'); r.channel=channel;
+    channel.onmessage=e=>notice(r,JSON.parse(e.data));
+    channel.onclose=()=>{if(run===r) finish('会話の接続が終了しました。');};
+    pc.onconnectionstatechange=()=>{if(run===r && pc.connectionState==='failed') finish('接続できませんでした。もう一度はじめてね。');};
+    channel.onopen=()=>{if(run!==r)return;clearTimeout(r.timeout);status.textContent='おはなし中。いつでも はなしてね。';el('room-form').hidden=false;turn(r);};
+    const offer=await pc.createOffer();
+    if(run!==r)return;
+    await pc.setLocalDescription(offer);
+    if(run===r)bridge.send('room_offer',{id:r.id,topic:r.topic,sdp:pc.localDescription.sdp});
+  }
+  el('room-audio').onclick=()=>{run?.audio?.play().then(()=>{el('room-audio').hidden=true;}).catch(()=>{});};
+  el('room-start').onclick=()=>{
+    finish('じゅんびしています…');log.replaceChildren();
+    const r={topic:el('room-topic').value,live:!!bridge.data.roomAI,
+      id:Date.now()+'-'+Math.random().toString(36).slice(2),timers:new Set(),limit:Math.random()<.5?2:3,count:0,who:0,utterance:0};
+    run=r;el('room-start').disabled=true;el('room-topic').disabled=true;el('room-stop').hidden=false;
+    r.leave=()=>finish('');window.addEventListener('pagehide',r.leave);
+    r.observer=new MutationObserver(()=>{if(run===r && !root.isConnected) finish('');});
+    r.observer.observe(document.documentElement,{childList:true,subtree:true});
+    if(r.live){
+      r.timeout=later(r,()=>finish('接続がタイムアウトしました。もう一度はじめてね。'),45000);
+      live(r).catch(()=>{if(run===r)finish('マイクの許可と通信状態を確認して、もう一度はじめてね。');});
+    }else local(r);
+  };
+  el('room-stop').onclick=()=>finish('おはなしを おわりました。');
+  el('room-form').onsubmit=e=>{e.preventDefault();const field=el('room-text'),words=field.value.trim();
+    if(run && words){field.value='';textTurn(run,words);}};
+  return {stop:()=>{finish('');el('room-audio').hidden=true;},update(data){
+    el('room-kind').textContent=data.roomAI?'AI音声会話（OpenAIにマイク音声を送ります）':'おためし会話（用意したせりふ・ブラウザの音声認識）';
+    const r=run,answer=data.roomAnswer;
+    if(!r || !answer || answer.id!==r.id || r.applied)return;
+    r.applied=true;
+    if(answer.error){finish(answer.error);return;}
+    r.pc.setRemoteDescription({type:'answer',sdp:answer.sdp}).catch(()=>{if(run===r)finish('音声を接続できませんでした。');});
+  }};
+}
+
 function mountGame(gameRoot,bridge) {
 'use strict';
 const $ = id => gameRoot.querySelector('#'+id);
@@ -1034,7 +1334,21 @@ if (hasMicEntry) {
   $(destination).focus();
 }
 
-return updateSaveStatus;
+const room = mountRoom(gameRoot,bridge);
+function changeMode(inRoom) {
+  if (inRoom === !$('room').hidden) return;
+  stopListening();
+  if (window.speechSynthesis) window.speechSynthesis.cancel();
+  if (!inRoom) room.stop();
+  $('room').hidden=!inRoom;
+  $('case-screen').hidden=inRoom;
+  $('voice').parentElement.hidden=inRoom;
+  $('mode-case').setAttribute('aria-pressed',String(!inRoom));
+  $('mode-room').setAttribute('aria-pressed',String(inRoom));
+}
+$('mode-case').onclick=()=>changeMode(false);
+$('mode-room').onclick=()=>changeMode(true);
+return data=>{updateSaveStatus(data);room.update(data);};
 }
 const games = new WeakMap();
 export default function ({parentElement,data,setTriggerValue}) {
