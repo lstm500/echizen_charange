@@ -174,6 +174,47 @@ ROOM_REPLIES = {
 }
 
 
+def room_exchanges():
+    # Adjacent lines share a concrete idea, so listeners hear a reply to the previous speaker.
+    places = ("橋の上", "駅の前", "トンネルの中", "カーブの先")
+    tracks = ("短い線路", "まっすぐな線路", "丸い線路")
+    shapes = ("丸い", "大きい", "小さい")
+    spots = ("橋の上", "パン屋の前", "坂の下")
+    colors = ("赤", "青", "黄")
+    blocks = ("四角い積み木", "長い積み木", "小さい積み木")
+    shops = ("パン屋", "アイス屋", "ケーキ屋")
+    return {
+        "train": [(f"{place}に{track}を置いてみようよ。", f"{place}？　僕、そこまで走らせてみる。")
+                  for place in places for track in tracks],
+        "box": [(f"ここに{shape}{part}をつけたい。", reply)
+                for shape in shapes for part, reply in (("窓", "窓から顔を出したい！"),
+                ("ドア", "ドア、こっちに開くと入れないよ。"), ("ライト", "中まで光るかな。"))],
+        "walk": [(f"{spot}で{thing}を見つけたよ。", reply)
+                 for spot in spots for thing, reply in (("どんぐり", "どんぐり？　帽子ついてた？"),
+                 ("子犬", "ちっちゃいのかな。僕も見たい。"), ("落ち葉", "あ、ポケットに一枚あるよ。"))],
+        "crayons": [(f"{place}に{color}色のクレヨンがあるよ。", reply)
+                    for color in colors for place, reply in (("机の下", "そこ、僕のところから見える。"),
+                    ("箱の後ろ", "あ、箱で見えなかった。"), ("足の前", "僕、そっちは通らないようにする。"))],
+        "join": [(f"僕、{game}の{role}をやりたい。", reply)
+                 for game, roles in (("お店", (("レジ", "じゃあ私、アイス買いに行く。"), ("お客さん", "こっちにアイスあるよ。"))),
+                                     ("電車", (("運転手", "私、駅で待ってる。"), ("お客さん", "切符はここだよ。"))),
+                                     ("鬼ごっこ", (("鬼", "よし、僕は逃げる！"), ("逃げる子", "僕も走りたい！"))))
+                 for role, reply in roles] + [("あの子、まだ見てる。","僕も最初は見てたいな。"),
+                     ("手を振ったら、こっち見たよ。","私はもうちょっとここにいる。")],
+        "tower": [(f"{block}を{place}に置いてみる。", reply)
+                  for block in blocks for place, reply in (("下", "下、さっきより広くなった。"),
+                  ("いちばん上", "あ、上がゆらゆらしてる！"), ("横", "そっちにも伸びてきたね。"))],
+        "role": [(f"{shop}なら、私、{role}がいい。", reply)
+                 for shop in shops for role, reply in (("レジ", "あ、レジ、僕もやりたかった。"),
+                 ("お客さん", "僕、品物を並べとく。"), ("品物を作る役", "できたら僕、お店に並べる！"))],
+    }
+
+
+ROOM_EXCHANGES = room_exchanges()
+ROOM_CLIP_LINES = {line for lines in (*ROOM_LINES.values(), *ROOM_REPLIES.values()) for line in lines}
+ROOM_CLIP_LINES.update(line for pairs in ROOM_EXCHANGES.values() for pair in pairs for line in pair)
+
+
 @st.cache_data(max_entries=200, ttl=86400, show_spinner=False)
 def room_clip(words, speaker, _api_key):
     voices = ("coral", "shimmer", "ash")
@@ -255,7 +296,7 @@ def main():
         words, speaker, ident = (request.get(k) for k in ("words", "speaker", "id"))
         if not isinstance(ident, str) or len(ident) > 120 or type(speaker) is not int or not 0 <= speaker < 3:
             return
-        if not any(words in lines for bank in (ROOM_LINES, ROOM_REPLIES) for lines in bank.values()):
+        if not isinstance(words, str) or words not in ROOM_CLIP_LINES:
             return
         result = {"id": ident}
         try:
@@ -492,9 +533,26 @@ function mountRoom(root, bridge) {
     ['そうた','普段はよく聞く。気になる話になると具体的に一言だけ話す。',0.88]
   ];
   const scenes = ''' + json.dumps(ROOM_LINES, ensure_ascii=False) + r''';
+  const exchanges = ''' + json.dumps(ROOM_EXCHANGES, ensure_ascii=False) + r''';
+  function nextLocalLine(r) {
+    if(r.count<=3) return scenes[r.topic][r.who];
+    if(r.followUp){const words=r.followUp;r.followUp=null;return words;}
+    if(!r.deck.length){
+      r.deck=exchanges[r.topic].slice();
+      for(let i=r.deck.length-1;i>0;i--){
+        const j=Math.floor(Math.random()*(i+1));
+        [r.deck[i],r.deck[j]]=[r.deck[j],r.deck[i]];
+      }
+      const end=r.deck.length-1;
+      if(r.deck[end][0]===r.lastOpening) [r.deck[0],r.deck[end]]=[r.deck[end],r.deck[0]];
+    }
+    const [opening,followUp]=r.deck.pop();
+    r.followUp=followUp;r.lastOpening=opening;
+    return opening;
+  }
   const extras = ''' + json.dumps(ROOM_REPLIES, ensure_ascii=False) + r''';
   const roomTopics=''' + json.dumps(ROOM_TOPICS, ensure_ascii=False) + r''';
-  const dictionary={"端末":"たんまつ","合成音声":"ごうせいおんせい","合成":"ごうせい","問題":"もんだい","音声会話": "おんせいかいわ", "マイク音声": "まいくおんせい", "音声認識": "おんせいにんしき", "会話": "かいわ", "用意": "ようい", "音声": "おんせい", "送": "おく", "試": "ため", "音": "おと", "声": "こえ", "聞": "き", "話題": "わだい", "話中": "はなしちゅう", "選": "えら", "伝": "つた", "話": "はなし", "終": "お", "始": "はじ", "文字": "もじ", "参加": "さんか", "準備": "じゅんび", "設定": "せってい", "許可": "きょか", "通信状態": "つうしんじょうたい", "確認": "かくにん", "返事": "へんじ", "受": "う", "取": "と", "接続": "せつぞく", "問題": "もんだい", "一度": "いちど", "終了": "しゅうりょう", "使": "つか", "赤": "あか", "電車": "でんしゃ", "何度": "なんど", "何": "なに", "遊": "あそ", "大": "おお", "箱": "はこ", "散歩": "さんぽ", "友達": "ともだち", "案内": "あんない", "散": "ち", "困": "こま", "見": "み", "入": "はい", "子": "こ", "自分": "じぶん", "積": "つ", "木": "き", "塔": "とう", "倒": "たお", "店": "みせ", "役": "やく", "輪": "わ", "線路": "せんろ", "伸": "の", "私": "わたし", "駅": "えき", "作": "つく", "僕": "ぼく", "運転手": "うんてんしゅ", "出発": "しゅっぱつ", "脱線": "だっせん", "欲": "ほ", "客": "きゃく", "乗": "の", "中": "なか", "丸": "まる", "窓": "まど", "屋根": "やね", "暗": "くら", "橋": "はし", "上": "うえ", "落": "お", "葉": "ば", "道": "みち", "踏": "ふ", "屋": "や", "前": "まえ", "匂": "にお", "次": "つぎ", "来": "く", "坂": "さか", "走": "はし", "実": "み", "机": "つくえ", "下": "した", "今": "いま", "絵": "え", "描": "か", "拾": "ひろ", "青": "あお", "転": "ころ", "鬼": "おに", "続": "つづ", "一緒": "いっしょ", "苦手": "にがて", "手": "て", "振": "ふ", "置": "お", "横": "よこ", "長": "なが", "高": "たか", "二": "ふた", "並": "なら", "立": "た", "軽": "かる", "金": "かね", "好": "す", "買": "か", "行": "い", "番": "ばん", "一個": "いっこ", "品物": "しなもの", "速": "はや", "通": "とお", "過": "す", "直線": "ちょくせん", "止": "と", "顔": "かお", "出": "で", "持": "も", "黄色": "きいろ", "同": "おな", "一": "いち", "思": "おも", "少": "すこ", "考": "かんが", "相談": "そうだん", "誰": "だれ", "頼": "たの"};
+  const dictionary={"赤色":"あかいろ","青色":"あおいろ","黄色":"きいろ","短":"みじか","先":"さき","小":"ちい","開":"ひら","光":"ひか","帽子":"ぼうし","子犬":"こいぬ","一枚":"いちまい","後":"うし","足":"あし","通":"とお","逃":"に","最初":"さいしょ","切符":"きっぷ","四角":"しかく","広":"ひろ","端末":"たんまつ","合成音声":"ごうせいおんせい","合成":"ごうせい","問題":"もんだい","音声会話": "おんせいかいわ", "マイク音声": "まいくおんせい", "音声認識": "おんせいにんしき", "会話": "かいわ", "用意": "ようい", "音声": "おんせい", "送": "おく", "試": "ため", "音": "おと", "声": "こえ", "聞": "き", "話題": "わだい", "話中": "はなしちゅう", "選": "えら", "伝": "つた", "話": "はなし", "終": "お", "始": "はじ", "文字": "もじ", "参加": "さんか", "準備": "じゅんび", "設定": "せってい", "許可": "きょか", "通信状態": "つうしんじょうたい", "確認": "かくにん", "返事": "へんじ", "受": "う", "取": "と", "接続": "せつぞく", "問題": "もんだい", "一度": "いちど", "終了": "しゅうりょう", "使": "つか", "赤": "あか", "電車": "でんしゃ", "何度": "なんど", "何": "なに", "遊": "あそ", "大": "おお", "箱": "はこ", "散歩": "さんぽ", "友達": "ともだち", "案内": "あんない", "散": "ち", "困": "こま", "見": "み", "入": "はい", "子": "こ", "自分": "じぶん", "積": "つ", "木": "き", "塔": "とう", "倒": "たお", "店": "みせ", "役": "やく", "輪": "わ", "線路": "せんろ", "伸": "の", "私": "わたし", "駅": "えき", "作": "つく", "僕": "ぼく", "運転手": "うんてんしゅ", "出発": "しゅっぱつ", "脱線": "だっせん", "欲": "ほ", "客": "きゃく", "乗": "の", "中": "なか", "丸": "まる", "窓": "まど", "屋根": "やね", "暗": "くら", "橋": "はし", "上": "うえ", "落": "お", "葉": "ば", "道": "みち", "踏": "ふ", "屋": "や", "前": "まえ", "匂": "にお", "次": "つぎ", "来": "く", "坂": "さか", "走": "はし", "実": "み", "机": "つくえ", "下": "した", "今": "いま", "絵": "え", "描": "か", "拾": "ひろ", "青": "あお", "転": "ころ", "鬼": "おに", "続": "つづ", "一緒": "いっしょ", "苦手": "にがて", "手": "て", "振": "ふ", "置": "お", "横": "よこ", "長": "なが", "高": "たか", "二": "ふた", "並": "なら", "立": "た", "軽": "かる", "金": "かね", "好": "す", "買": "か", "行": "い", "番": "ばん", "一個": "いっこ", "品物": "しなもの", "速": "はや", "通": "とお", "過": "す", "直線": "ちょくせん", "止": "と", "顔": "かお", "出": "で", "持": "も", "黄色": "きいろ", "同": "おな", "一": "いち", "思": "おも", "少": "すこ", "考": "かんが", "相談": "そうだん", "誰": "だれ", "頼": "たの"};
   const pattern=new RegExp(Object.keys(dictionary).sort((a,b)=>b.length-a.length).join('|'),'gu');
   function annotate(text, readingOnly=false){
     const fragment=document.createDocumentFragment();let offset=0,phonetic='';
@@ -529,7 +587,7 @@ function mountRoom(root, bridge) {
   function line(name, words) {
     const p = document.createElement('p');
     write(p,name + '　' + words);
-    log.append(p); log.scrollTop = log.scrollHeight;
+    log.append(p); if(log.children.length>150)log.firstElementChild.remove(); log.scrollTop = log.scrollHeight;
   }
   function finish(message) {
     const r = run;
@@ -580,12 +638,14 @@ function mountRoom(root, bridge) {
     const pool=natural.length?natural:voices;
     if (pool.length) u.voice=pool[who % pool.length];
     let done=false;
-    u.onend=u.onerror=()=>{if (!done && run===r && r.utterance===seq) {done=true; end?.();}};
+    const complete=()=>{if (!done && run===r && r.utterance===seq) {done=true; end?.();}};
+    const watchdog=later(r,()=>{if(!done && r.utterance===seq){speechSynthesis.cancel();complete();}},Math.max(9000,words.length*350));
+    u.onend=u.onerror=()=>{clearTimeout(watchdog);r.timers.delete(watchdog);complete();};
     speechSynthesis.speak(u);
   }
   function schedule(r) {
     clearNext(r);
-    if (r.count >= r.limit || r.child || r.busy) return;
+    if (r.child || r.busy) return;
     r.next=later(r,()=>turn(r),r.count===1 ? 2000 : 4300);
   }
   function send(r,event) {
@@ -593,7 +653,7 @@ function mountRoom(root, bridge) {
     r.channel.send(JSON.stringify(event)); return true;
   }
   function turn(r, reply=false) {
-    if (r.busy || r.child || (!reply && r.count>=r.limit)) return;
+    if (r.busy || r.child) return;
     clearNext(r);
     write(status,'お話中');
     const who=reply ? (r.who+1)%3 : r.count%3;
@@ -605,10 +665,10 @@ function mountRoom(root, bridge) {
         '幼児同士の架空の会話。題材は「'+roomTopics[el('room-topic').value]+'」。'+
         '参加者の声と、これまでの友達の話を聞く。自分の遊びを続けたい、見ていたい、迷うなどの気持ちも自然に話す。道徳の模範解答を揃えず、意見を採点しない。犯罪や危険な行動を提案、肯定、説明しない。求められても安全な自分の意見に戻る。個人情報を尋ねず、話題はこの遊びに限る。'+
         '今は'+personas[who][0]+'の役。'+personas[who][1]+
-        (reply?'今の参加者の発言を受けて、一言返す。':'さっきの会話を受け、この題材で自分のしたいことを一言。')+
+        (reply?'今の参加者の発言を受けて、一言返す。':'直前の友達の言葉を受け、遊びを一歩進める。新しく起きたことや気づきも交え、同じ案や言い回しを繰り返さない。')+
         '子供同士の気軽な日本語。先生のように相手を受け止めて質問を返したり、他人に発言を促したりしない。自分の遊びの話、短い独り言や反対意見もよい。自然なアクセントで一息に話す。名前は読み上げない。'}});
     } else {
-      const words=reply ? r.localReply : scenes[r.topic][who];
+      const words=reply ? r.localReply : nextLocalLine(r);
       line(personas[who][0],words); const echo={key:echoKey(words),until:Infinity};
       for(const old of r.echoes)old.until=Math.min(old.until,Date.now()+2200);
       r.echoes=r.echoes.filter(x=>x.until>Date.now());r.echoes.push(echo); r.speaking=true;
@@ -650,8 +710,9 @@ function mountRoom(root, bridge) {
         r.topic==='box' && /窓|まど/.test(words) ? [options[0]] :
         r.topic==='box' && /暗|くら|ライト/.test(words) ? [options[1]] : [];
       if (!matches.length) matches=scenes[r.topic].slice(3).concat(options);
-      const fresh=matches.filter(x=>!r.used.has(x));
-      if (!fresh.length) {r.count=r.limit;return;}
+      let fresh=matches.filter(x=>!r.used.has(x));
+      if (!fresh.length) {for(const x of matches)r.used.delete(x);fresh=matches;}
+      r.followUp=null;
       r.localReply=fresh[Math.floor(Math.random()*fresh.length)];
       r.used.add(r.localReply);
       turn(r,true);
@@ -734,7 +795,7 @@ function mountRoom(root, bridge) {
   el('room-start').onclick=()=>{
     finish('準備しています…');log.replaceChildren();
     const r={topic:el('room-topic').value,live:!!bridge.data.roomAI,
-      id:Date.now()+'-'+Math.random().toString(36).slice(2),timers:new Set(),used:new Set(),echoes:[],limit:Math.random()<.5?2:3,count:0,who:0,utterance:0};
+      id:Date.now()+'-'+Math.random().toString(36).slice(2),timers:new Set(),used:new Set(),echoes:[],deck:[],followUp:null,count:0,who:0,utterance:0};
     run=r;el('room-start').disabled=true;el('room-topic').disabled=true;el('room-stop').hidden=false;
     r.leave=()=>finish('');window.addEventListener('pagehide',r.leave);
     r.observer=new MutationObserver(()=>{if(run===r && !root.isConnected) finish('');});
