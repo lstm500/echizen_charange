@@ -2,6 +2,7 @@
 import base64
 import json
 import logging
+import re
 import os
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -174,57 +175,247 @@ ROOM_REPLIES = {
 }
 
 
-def room_exchanges():
-    # Adjacent lines share a concrete idea, so listeners hear a reply to the previous speaker.
-    places = ("橋の上", "駅の前", "トンネルの中", "カーブの先")
-    tracks = ("短い線路", "まっすぐな線路", "丸い線路")
-    shapes = ("丸い", "大きい", "小さい")
-    spots = ("橋の上", "パン屋の前", "坂の下")
-    colors = ("赤", "青", "黄")
-    blocks = ("四角い積み木", "長い積み木", "小さい積み木")
-    shops = ("パン屋", "アイス屋", "ケーキ屋")
-    return {
-        "train": [(f"{place}に{track}を置いてみようよ。", f"{place}？　僕、そこまで走らせてみる。")
-                  for place in places for track in tracks],
-        "box": [(f"ここに{shape}{part}をつけたい。", reply)
-                for shape in shapes for part, reply in (("窓", "窓から顔を出したい！"),
-                ("ドア", "ドア、こっちに開くと入れないよ。"), ("ライト", "中まで光るかな。"))],
-        "walk": [(f"{spot}で{thing}を見つけたよ。", reply)
-                 for spot in spots for thing, reply in (("どんぐり", "どんぐり？　帽子ついてた？"),
-                 ("子犬", "ちっちゃいのかな。僕も見たい。"), ("落ち葉", "あ、ポケットに一枚あるよ。"))],
-        "crayons": [(f"{place}に{color}色のクレヨンがあるよ。", reply)
-                    for color in colors for place, reply in (("机の下", "そこ、僕のところから見える。"),
-                    ("箱の後ろ", "あ、箱で見えなかった。"), ("足の前", "僕、そっちは通らないようにする。"))],
-        "join": [(f"僕、{game}の{role}をやりたい。", reply)
-                 for game, roles in (("お店", (("レジ", "じゃあ私、アイス買いに行く。"), ("お客さん", "こっちにアイスあるよ。"))),
-                                     ("電車", (("運転手", "私、駅で待ってる。"), ("お客さん", "切符はここだよ。"))),
-                                     ("鬼ごっこ", (("鬼", "よし、僕は逃げる！"), ("逃げる子", "僕も走りたい！"))))
-                 for role, reply in roles] + [("あの子、まだ見てる。","僕も最初は見てたいな。"),
-                     ("手を振ったら、こっち見たよ。","私はもうちょっとここにいる。")],
-        "tower": [(f"{block}を{place}に置いてみる。", reply)
-                  for block in blocks for place, reply in (("下", "下、さっきより広くなった。"),
-                  ("いちばん上", "あ、上がゆらゆらしてる！"), ("横", "そっちにも伸びてきたね。"))],
-        "role": [(f"{shop}なら、私、{role}がいい。", reply)
-                 for shop in shops for role, reply in (("レジ", "あ、レジ、僕もやりたかった。"),
-                 ("お客さん", "僕、品物を並べとく。"), ("品物を作る役", "できたら僕、お店に並べる！"))],
-    }
+ROOM_THREADS = {
+    "train": [
+        [
+            "発車しまーす。",
+            "あれ。まだドア開いてた。",
+            "今度こそ、しゅっぱーつ！"
+        ],
+        [
+            "ここ、僕の秘密の駅。",
+            "切符はどんぐり一個ね。",
+            "あ、僕の分の切符がない。"
+        ],
+        [
+            "その赤いの、ずーっと僕が使う。",
+            "次の番？　まだ一周の途中だもん。"
+        ],
+        [
+            "ねえ、この車輪くるくる回る。",
+            "ひっくり返しても回ってる！"
+        ],
+        [
+            "おなかすいた。",
+            "駅にアイス屋作ろっと。"
+        ],
+        [
+            "トンネル真っ暗だ。",
+            "あれ、出口どっちだっけ。"
+        ]
+    ],
+    "box": [
+        [
+            "ここ、僕だけの部屋。",
+            "今日はもうドア開けませーん。"
+        ],
+        [
+            "あ、この穴から見える！",
+            "目だけ出してるの、わかる？"
+        ],
+        [
+            "バスじゃないよ。ワニの口！",
+            "ぱくっ。箱が靴下食べた。"
+        ],
+        [
+            "ごろーん。",
+            "ここで寝たふりしよ。"
+        ],
+        [
+            "このふた、なんか船みたい。",
+            "僕、そっちに乗る。"
+        ],
+        [
+            "テープ、手にくっついた。",
+            "うわ、今度はこっち。"
+        ]
+    ],
+    "walk": [
+        [
+            "今日はパン屋だけでいい。",
+            "僕が先に決めたんだから。"
+        ],
+        [
+            "ねえ、影が長い。",
+            "歩いてもついてくる。"
+        ],
+        [
+            "僕、白い線だけ歩く。",
+            "あ、はみ出した。最初から！"
+        ],
+        [
+            "どんぐりポケットに入れよ。",
+            "あれ、穴あいてる。"
+        ],
+        [
+            "電車来た音した！",
+            "もう一回聞こえるまでここにいる。"
+        ],
+        [
+            "あの雲、パンみたい。",
+            "今、耳が生えた。"
+        ]
+    ],
+    "crayons": [
+        [
+            "赤は僕が使う。",
+            "まだまだぬるとこあるもん。"
+        ],
+        [
+            "コロコロコロ……。",
+            "あ、机の足で止まった。"
+        ],
+        [
+            "僕の絵、まだ見ちゃだめ。",
+            "このぐるぐるは台風。"
+        ],
+        [
+            "青が二つある。",
+            "こっちはちっちゃい。"
+        ],
+        [
+            "わ、手が紫！",
+            "さっき赤と青さわったからかな。"
+        ],
+        [
+            "その箱、ふた逆さまだよ。",
+            "あ、こっちにも一本。"
+        ]
+    ],
+    "join": [
+        [
+            "鬼はずっと僕。",
+            "交代は僕が決める！"
+        ],
+        [
+            "僕はここで休む。",
+            "靴の中になんかある。"
+        ],
+        [
+            "あの子、こっち見てる。",
+            "手だけ振っとこ。"
+        ],
+        [
+            "ここ、バリアね。",
+            "僕が今作った。"
+        ],
+        [
+            "あっ、ちょうちょ。",
+            "あっちに行っちゃった。"
+        ],
+        [
+            "僕は走るより隠れたい。",
+            "ここから足、見えてるかな。"
+        ]
+    ],
+    "tower": [
+        [
+            "大きい積み木、全部僕の塔に使う。",
+            "まだ足りないもん。"
+        ],
+        [
+            "ゆらゆらしてる。",
+            "今、息止めてた。"
+        ],
+        [
+            "もう横にする。",
+            "ほら、寝てる塔。"
+        ],
+        [
+            "こことここ、すきまがある。",
+            "指一本入る。"
+        ],
+        [
+            "僕の背より高くしたい！",
+            "あ、つま先立ちしちゃった。"
+        ],
+        [
+            "これケーキに見えてきた。",
+            "てっぺんにいちご置こ。"
+        ]
+    ],
+    "role": [
+        [
+            "レジはずっと僕ね。",
+            "閉まるまでずっと！"
+        ],
+        [
+            "ピッ。ピッ。",
+            "これもピッ。"
+        ],
+        [
+            "お店、もうお休みでーす。",
+            "だってアイス食べに行くもん。"
+        ],
+        [
+            "僕、買い物かごだけ作りたい。",
+            "取っ手はこっち。"
+        ],
+        [
+            "お金は葉っぱにしよう。",
+            "うわ、ポケットで粉々だ。"
+        ],
+        [
+            "このアイス、百段だよ。",
+            "上までなめられない。"
+        ]
+    ]
+}
+ROOM_WANTS = {
+    "train": [
+        "えー、まだ貸したくない。もう一周する。",
+        "待って、この線路は僕が使うの。"
+    ],
+    "box": [
+        "えー、ここ僕の部屋。まだ入らないで。",
+        "窓はこっちがいい。僕が決めたい。"
+    ],
+    "walk": [
+        "えー、僕はパン屋。さっきから行きたかったもん。",
+        "橋もいいけど、僕の行きたいとこが先！"
+    ],
+    "crayons": [
+        "えー、僕は今ぬってるとこ。拾うのはあと。",
+        "僕の赤は貸さないよ。今使いたいもん。"
+    ],
+    "join": [
+        "えー、今は僕が鬼なの。まだ交代したくない。",
+        "僕、今のままがいい。もう一回走りたい。"
+    ],
+    "tower": [
+        "待って、その長いのは僕が使う。",
+        "えー、僕の塔のほうを先に作ろうよ。"
+    ],
+    "role": [
+        "えー、レジは僕。まだ代わりたくない。",
+        "僕が先！　だってずっとやりたかったもん。"
+    ]
+}
+ROOM_CLIP_LINES = {line for lines in (*ROOM_LINES.values(), *ROOM_REPLIES.values(), *ROOM_WANTS.values()) for line in lines}
+ROOM_CLIP_LINES.update(line for pairs in ROOM_THREADS.values() for pair in pairs for line in pair)
 
 
-ROOM_EXCHANGES = room_exchanges()
-ROOM_CLIP_LINES = {line for lines in (*ROOM_LINES.values(), *ROOM_REPLIES.values()) for line in lines}
-ROOM_CLIP_LINES.update(line for pairs in ROOM_EXCHANGES.values() for pair in pairs for line in pair)
+# Pattern, direction for neural voices, rate multiplier, pitch offset for device voices.
+ROOM_DELIVERY = [
+    ("えー|貸したくない|僕が先|代わりたくない", "少し口をとがらせて不満を漏らす。言いたいところだけ強める。", 0.97, -0.03),
+    ("かな|かも|ちょっと苦手", "考えながら柔らかく、語尾に迷いを残す。", 0.96, -0.02),
+    ("^あ[、ー]|速っ|見つけた", "目の前で気づいた驚きが最初の一声ににじむ。そのあと自然に話す。", 1.04, 0.06),
+    ("[！!]|出発|やった", "楽しくて声が弾む。叫ばず、語のまとまりを滑らかにつなぐ。", 1.05, 0.05),
+]
+ROOM_SPEECH_DIRECTION = "遊んでいる最中に隣の子へ話す自然な口語。文節を滑らかにつなぎ、気持ちが動く言葉だけに強弱をつける。単語ごとに区切らず、芝居がかった声や朗読調は避ける。"
 
 
 @st.cache_data(max_entries=200, ttl=86400, show_spinner=False)
 def room_clip(words, speaker, _api_key):
     voices = ("coral", "shimmer", "ash")
     styles = ("思いつくと声が弾む。", "小声でも言いたいことは言い切る。", "気楽に短くしゃべる。")
+    feeling = next((item[1] for item in ROOM_DELIVERY if re.search(item[0], words)), "気楽な普段の話し声。")
     response = requests.post(
         "https://api.openai.com/v1/audio/speech",
         headers={"Authorization": "Bearer " + _api_key},
         json={"model": "gpt-4o-mini-tts", "voice": voices[speaker], "input": words,
               "instructions": "幼い友達同士のごっこ遊び。自然な日本語のアクセントで、一息の話し言葉。"
-                              "大人の朗読調、作り声、音節ごとの区切りを避ける。" + styles[speaker],
+                              + ROOM_SPEECH_DIRECTION + styles[speaker] + feeling,
               "response_format": "mp3"}, timeout=(3, 12), allow_redirects=False,
     )
     response.raise_for_status()
@@ -251,7 +442,7 @@ def room_answer(event, api_key):
             "幼児が自由に意見を出す遊び。題材は「" + ROOM_TOPICS[topic] + "」。"
             "その都度指定された一人の友達役として、日本語で短く自然な一言だけ話す。"
             "司会や先生にならない。自己紹介、採点、説教、勝敗、個人情報の質問は不要。"
-            "直前の友達や参加者の具体的な言葉を受け、自分自身の思いや理由も言う。"
+            "同じ場で別々に遊んでいる。発言がかみ合わなくてもよい。誰かに返事をするのはときどき。"
             "犯罪や危険行為を提案・肯定・具体化しない。様子を見る、自分の遊びを続けるなどの意見も認める。困りごとでも唯一の正解や美談を押しつけない。自分が困る題材では一人称で話す。子どもの考えを決めつけず、聞こえなかった場合だけ短く聞き返す。"
             "沈黙を急かさず、質問攻めにしない。参加者の台詞を代弁しない。"
         ),
@@ -533,26 +724,32 @@ function mountRoom(root, bridge) {
     ['そうた','普段はよく聞く。気になる話になると具体的に一言だけ話す。',0.88]
   ];
   const scenes = ''' + json.dumps(ROOM_LINES, ensure_ascii=False) + r''';
-  const exchanges = ''' + json.dumps(ROOM_EXCHANGES, ensure_ascii=False) + r''';
+  const wants = ''' + json.dumps(ROOM_WANTS, ensure_ascii=False) + r''';
+  const direction = ''' + json.dumps(ROOM_SPEECH_DIRECTION, ensure_ascii=False) + r''';
+  const deliveries = (''' + json.dumps(ROOM_DELIVERY, ensure_ascii=False) + r''').map(
+    ([pattern,,rate,pitch])=>({pattern:new RegExp(pattern),rate,pitch}));
+  const threads = ''' + json.dumps(ROOM_THREADS, ensure_ascii=False) + r''';
   function nextLocalLine(r) {
-    if(r.count<=3) return scenes[r.topic][r.who];
-    if(r.followUp){const words=r.followUp;r.followUp=null;return words;}
-    if(!r.deck.length){
-      r.deck=exchanges[r.topic].slice();
-      for(let i=r.deck.length-1;i>0;i--){
-        const j=Math.floor(Math.random()*(i+1));
-        [r.deck[i],r.deck[j]]=[r.deck[j],r.deck[i]];
+    const thoughts=r.thoughts[r.who];
+    if(!thoughts.length){
+      if(!r.deck.length){
+        r.deck=threads[r.topic].slice();
+        for(let i=r.deck.length-1;i>0;i--){
+          const j=Math.floor(Math.random()*(i+1));
+          [r.deck[i],r.deck[j]]=[r.deck[j],r.deck[i]];
+        }
+        if(r.deck.at(-1)===r.lastThread)r.deck.reverse();
       }
-      const end=r.deck.length-1;
-      if(r.deck[end][0]===r.lastOpening) [r.deck[0],r.deck[end]]=[r.deck[end],r.deck[0]];
+      r.lastThread=r.deck.pop();
+      thoughts.push(...r.lastThread);
     }
-    const [opening,followUp]=r.deck.pop();
-    r.followUp=followUp;r.lastOpening=opening;
-    return opening;
+    return thoughts.shift();
   }
   const extras = ''' + json.dumps(ROOM_REPLIES, ensure_ascii=False) + r''';
   const roomTopics=''' + json.dumps(ROOM_TOPICS, ensure_ascii=False) + r''';
-  const dictionary={"赤色":"あかいろ","青色":"あおいろ","黄色":"きいろ","短":"みじか","先":"さき","小":"ちい","開":"ひら","光":"ひか","帽子":"ぼうし","子犬":"こいぬ","一枚":"いちまい","後":"うし","足":"あし","通":"とお","逃":"に","最初":"さいしょ","切符":"きっぷ","四角":"しかく","広":"ひろ","端末":"たんまつ","合成音声":"ごうせいおんせい","合成":"ごうせい","問題":"もんだい","音声会話": "おんせいかいわ", "マイク音声": "まいくおんせい", "音声認識": "おんせいにんしき", "会話": "かいわ", "用意": "ようい", "音声": "おんせい", "送": "おく", "試": "ため", "音": "おと", "声": "こえ", "聞": "き", "話題": "わだい", "話中": "はなしちゅう", "選": "えら", "伝": "つた", "話": "はなし", "終": "お", "始": "はじ", "文字": "もじ", "参加": "さんか", "準備": "じゅんび", "設定": "せってい", "許可": "きょか", "通信状態": "つうしんじょうたい", "確認": "かくにん", "返事": "へんじ", "受": "う", "取": "と", "接続": "せつぞく", "問題": "もんだい", "一度": "いちど", "終了": "しゅうりょう", "使": "つか", "赤": "あか", "電車": "でんしゃ", "何度": "なんど", "何": "なに", "遊": "あそ", "大": "おお", "箱": "はこ", "散歩": "さんぽ", "友達": "ともだち", "案内": "あんない", "散": "ち", "困": "こま", "見": "み", "入": "はい", "子": "こ", "自分": "じぶん", "積": "つ", "木": "き", "塔": "とう", "倒": "たお", "店": "みせ", "役": "やく", "輪": "わ", "線路": "せんろ", "伸": "の", "私": "わたし", "駅": "えき", "作": "つく", "僕": "ぼく", "運転手": "うんてんしゅ", "出発": "しゅっぱつ", "脱線": "だっせん", "欲": "ほ", "客": "きゃく", "乗": "の", "中": "なか", "丸": "まる", "窓": "まど", "屋根": "やね", "暗": "くら", "橋": "はし", "上": "うえ", "落": "お", "葉": "ば", "道": "みち", "踏": "ふ", "屋": "や", "前": "まえ", "匂": "にお", "次": "つぎ", "来": "く", "坂": "さか", "走": "はし", "実": "み", "机": "つくえ", "下": "した", "今": "いま", "絵": "え", "描": "か", "拾": "ひろ", "青": "あお", "転": "ころ", "鬼": "おに", "続": "つづ", "一緒": "いっしょ", "苦手": "にがて", "手": "て", "振": "ふ", "置": "お", "横": "よこ", "長": "なが", "高": "たか", "二": "ふた", "並": "なら", "立": "た", "軽": "かる", "金": "かね", "好": "す", "買": "か", "行": "い", "番": "ばん", "一個": "いっこ", "品物": "しなもの", "速": "はや", "通": "とお", "過": "す", "直線": "ちょくせん", "止": "と", "顔": "かお", "出": "で", "持": "も", "黄色": "きいろ", "同": "おな", "一": "いち", "思": "おも", "少": "すこ", "考": "かんが", "相談": "そうだん", "誰": "だれ", "頼": "たの"};
+  const dictionary={"貸":"か","一周":"いっしゅう","部屋":"へや","決":"き","交代":"こうたい","一回":"いっかい","代":"か"};
+  Object.assign(dictionary,{"赤色":"あかいろ","青色":"あおいろ","黄色":"きいろ","短":"みじか","先":"さき","小":"ちい","開":"ひら","光":"ひか","帽子":"ぼうし","子犬":"こいぬ","一枚":"いちまい","後":"うし","足":"あし","通":"とお","逃":"に","最初":"さいしょ","切符":"きっぷ","四角":"しかく","広":"ひろ","端末":"たんまつ","合成音声":"ごうせいおんせい","合成":"ごうせい","問題":"もんだい","音声会話": "おんせいかいわ", "マイク音声": "まいくおんせい", "音声認識": "おんせいにんしき", "会話": "かいわ", "用意": "ようい", "音声": "おんせい", "送": "おく", "試": "ため", "音": "おと", "声": "こえ", "聞": "き", "話題": "わだい", "話中": "はなしちゅう", "選": "えら", "伝": "つた", "話": "はなし", "終": "お", "始": "はじ", "文字": "もじ", "参加": "さんか", "準備": "じゅんび", "設定": "せってい", "許可": "きょか", "通信状態": "つうしんじょうたい", "確認": "かくにん", "返事": "へんじ", "受": "う", "取": "と", "接続": "せつぞく", "問題": "もんだい", "一度": "いちど", "終了": "しゅうりょう", "使": "つか", "赤": "あか", "電車": "でんしゃ", "何度": "なんど", "何": "なに", "遊": "あそ", "大": "おお", "箱": "はこ", "散歩": "さんぽ", "友達": "ともだち", "案内": "あんない", "散": "ち", "困": "こま", "見": "み", "入": "はい", "子": "こ", "自分": "じぶん", "積": "つ", "木": "き", "塔": "とう", "倒": "たお", "店": "みせ", "役": "やく", "輪": "わ", "線路": "せんろ", "伸": "の", "私": "わたし", "駅": "えき", "作": "つく", "僕": "ぼく", "運転手": "うんてんしゅ", "出発": "しゅっぱつ", "脱線": "だっせん", "欲": "ほ", "客": "きゃく", "乗": "の", "中": "なか", "丸": "まる", "窓": "まど", "屋根": "やね", "暗": "くら", "橋": "はし", "上": "うえ", "落": "お", "葉": "ば", "道": "みち", "踏": "ふ", "屋": "や", "前": "まえ", "匂": "にお", "次": "つぎ", "来": "く", "坂": "さか", "走": "はし", "実": "み", "机": "つくえ", "下": "した", "今": "いま", "絵": "え", "描": "か", "拾": "ひろ", "青": "あお", "転": "ころ", "鬼": "おに", "続": "つづ", "一緒": "いっしょ", "苦手": "にがて", "手": "て", "振": "ふ", "置": "お", "横": "よこ", "長": "なが", "高": "たか", "二": "ふた", "並": "なら", "立": "た", "軽": "かる", "金": "かね", "好": "す", "買": "か", "行": "い", "番": "ばん", "一個": "いっこ", "品物": "しなもの", "速": "はや", "通": "とお", "過": "す", "直線": "ちょくせん", "止": "と", "顔": "かお", "出": "で", "持": "も", "黄色": "きいろ", "同": "おな", "一": "いち", "思": "おも", "少": "すこ", "考": "かんが", "相談": "そうだん", "誰": "だれ", "頼": "たの"});
+  Object.assign(dictionary,{"今度": "こんど", "秘密": "ひみつ", "分": "ぶん", "途中": "とちゅう", "車輪": "しゃりん", "回": "まわ", "返": "かえ", "真": "ま", "出口": "でぐち", "今日": "きょう", "穴": "あな", "目": "め", "口": "くち", "靴下": "くつした", "食": "た", "寝": "ね", "船": "ふね", "影": "かげ", "歩": "ある", "白": "しろ", "線": "せん", "耳": "みみ", "生": "は", "雲": "くも", "台風": "たいふう", "紫": "むらさき", "逆": "さか", "一本": "いっぽん", "休": "やす", "靴": "くつ", "隠": "かく", "全部": "ぜんぶ", "足り": "たり", "息": "いき", "指": "ゆび", "背": "せ", "閉": "し", "買い物": "かいもの", "粉々": "こなごな", "百段": "ひゃくだん"});
   const pattern=new RegExp(Object.keys(dictionary).sort((a,b)=>b.length-a.length).join('|'),'gu');
   function annotate(text, readingOnly=false){
     const fragment=document.createDocumentFragment();let offset=0,phonetic='';
@@ -631,8 +828,10 @@ function mountRoom(root, bridge) {
     if (!window.speechSynthesis) {end?.(); return;}
     const seq=++r.utterance;
     const u = new SpeechSynthesisUtterance(words);
-    u.lang='ja-JP'; u.volume=personas[who][2]; u.rate=[1.04,1,1.02][who];
-    u.pitch=1;
+    const delivery=deliveries.find(entry=>entry.pattern.test(words));
+    u.lang='ja-JP'; u.volume=personas[who][2];
+    u.rate=[1.04,1,1.02][who]*(delivery?.rate ?? 1);
+    u.pitch=1+(delivery?.pitch ?? 0);
     const voices=speechSynthesis.getVoices().filter(v=>v.lang.startsWith('ja'));
     const natural=voices.filter(v=>/natural|neural|premium|enhanced|高品質|子供|こども/i.test(v.name));
     const pool=natural.length?natural:voices;
@@ -646,7 +845,7 @@ function mountRoom(root, bridge) {
   function schedule(r) {
     clearNext(r);
     if (r.child || r.busy) return;
-    r.next=later(r,()=>turn(r),r.count===1 ? 2000 : 4300);
+    r.next=later(r,()=>turn(r),650+Math.random()*3400);
   }
   function send(r,event) {
     if (r.channel?.readyState!=='open') return false;
@@ -656,19 +855,26 @@ function mountRoom(root, bridge) {
     if (r.busy || r.child) return;
     clearNext(r);
     write(status,'お話中');
-    const who=reply ? (r.who+1)%3 : r.count%3;
+    const voices=[r.insistent,r.insistent,0,1,2].filter(i=>i!==r.who || r.streak<3);
+    const who=voices[Math.floor(Math.random()*voices.length)];
+    r.streak=who===r.who?r.streak+1:1;
     r.who=who; r.busy=true; r.count++;
+    const ownWay=who===r.insistent && (r.insistentTurns===0 || Math.random()<0.22);
+    if(ownWay)r.insistentTurns++;
+    const engages=reply && Math.random()<0.28;
     if (r.live) {
       r.ended=false; r.played=false;
       r.audio.volume=personas[who][2];
       send(r,{type:'response.create',response:{instructions:
         '幼児同士の架空の会話。題材は「'+roomTopics[el('room-topic').value]+'」。'+
         '参加者の声と、これまでの友達の話を聞く。自分の遊びを続けたい、見ていたい、迷うなどの気持ちも自然に話す。道徳の模範解答を揃えず、意見を採点しない。犯罪や危険な行動を提案、肯定、説明しない。求められても安全な自分の意見に戻る。個人情報を尋ねず、話題はこの遊びに限る。'+
-        '今は'+personas[who][0]+'の役。'+personas[who][1]+
-        (reply?'今の参加者の発言を受けて、一言返す。':'直前の友達の言葉を受け、遊びを一歩進める。新しく起きたことや気づきも交え、同じ案や言い回しを繰り返さない。')+
+        '今は'+personas[who][0]+'の役。'+personas[who][1]+direction+
+        (ownWay?'今は自分の番や好きなものを優先したくて、相手と少し意見がぶつかる。理由は子どもの一言で。相手を侮辱したり脅したりしない。':'')+
+        (ownWay?'誰の返事にもせず、遊びを独り占めしたいなどの一方的な自分ルールを突然言ってよい。':engages?'今の参加者の発言で気になったことだけ一言。反対でもいい。':Math.random()<0.45?'周りへの返事はせず、この子がさっき自分で気にしていたことを勝手に続ける。':'ふと別の物に目が行った。独り言、見立て遊び、急に思いついた自分ルールなどを一つ。誰にも答えを求めない。')+
         '子供同士の気軽な日本語。先生のように相手を受け止めて質問を返したり、他人に発言を促したりしない。自分の遊びの話、短い独り言や反対意見もよい。自然なアクセントで一息に話す。名前は読み上げない。'}});
     } else {
-      const words=reply ? r.localReply : nextLocalLine(r);
+      const words=ownWay ? wants[r.topic][(r.insistentTurns-1)%wants[r.topic].length]
+        : engages ? r.localReply : nextLocalLine(r);
       line(personas[who][0],words); const echo={key:echoKey(words),until:Infinity};
       for(const old of r.echoes)old.until=Math.min(old.until,Date.now()+2200);
       r.echoes=r.echoes.filter(x=>x.until>Date.now());r.echoes.push(echo); r.speaking=true;
@@ -712,7 +918,6 @@ function mountRoom(root, bridge) {
       if (!matches.length) matches=scenes[r.topic].slice(3).concat(options);
       let fresh=matches.filter(x=>!r.used.has(x));
       if (!fresh.length) {for(const x of matches)r.used.delete(x);fresh=matches;}
-      r.followUp=null;
       r.localReply=fresh[Math.floor(Math.random()*fresh.length)];
       r.used.add(r.localReply);
       turn(r,true);
@@ -795,7 +1000,7 @@ function mountRoom(root, bridge) {
   el('room-start').onclick=()=>{
     finish('準備しています…');log.replaceChildren();
     const r={topic:el('room-topic').value,live:!!bridge.data.roomAI,
-      id:Date.now()+'-'+Math.random().toString(36).slice(2),timers:new Set(),used:new Set(),echoes:[],deck:[],followUp:null,count:0,who:0,utterance:0};
+      id:Date.now()+'-'+Math.random().toString(36).slice(2),insistent:Math.floor(Math.random()*3),insistentTurns:0,timers:new Set(),used:new Set(),echoes:[],deck:[],thoughts:[[],[],[]],streak:0,count:0,who:0,utterance:0};
     run=r;el('room-start').disabled=true;el('room-topic').disabled=true;el('room-stop').hidden=false;
     r.leave=()=>finish('');window.addEventListener('pagehide',r.leave);
     r.observer=new MutationObserver(()=>{if(run===r && !root.isConnected) finish('');});
