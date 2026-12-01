@@ -617,8 +617,9 @@ GAME_HTML = r'''<div class="oka-game" lang="ja">
 <label for="room-count">友達の人数</label> <select id="room-count"><option value="1">1人</option><option value="2">2人</option><option value="3" selected>3人</option><option value="4">4人</option><option value="5">5人</option><option value="6">6人</option><option value="7">7人</option><option value="8">8人</option><option value="9">9人</option><option value="10">10人</option><option value="11">11人</option><option value="12">12人</option><option value="13">13人</option><option value="14">14人</option><option value="15">15人</option><option value="16">16人</option><option value="17">17人</option><option value="18">18人</option><option value="19">19人</option><option value="20">20人</option><option value="21">21人</option><option value="22">22人</option><option value="23">23人</option><option value="24">24人</option><option value="25">25人</option><option value="26">26人</option><option value="27">27人</option><option value="28">28人</option><option value="29">29人</option><option value="30">30人</option></select> ＋ 自分<p id="room-names"></p>
 <label for="room-topic">話題を選ぶ</label>
 <select id="room-topic"><option value="train">電車（でんしゃ）</option><option value="box">箱（はこ）</option><option value="walk">散歩（さんぽ）</option><option value="crayons">クレヨン</option><option value="join">遊びの輪（あそびのわ）</option><option value="tower">積み木（つみき）</option><option value="role">お店の役（おみせのやく）</option></select><p id="room-question"></p>
-<p>話したくなったら「自分が話す」を押してね。聞いていてもいいよ。</p>
-<p id="room-kind"></p><div class="controls"><button class="primary" id="room-start">お話を始める</button><button class="primary" id="room-talk" type="button" hidden>自分が話す</button><button id="room-stop" hidden>終わる</button><button id="room-audio" hidden>声を聞く</button></div>
+<p id="room-turn-guide">話したくなったら「自分が話す」を押してね。聞いていてもいいよ。</p>
+<p id="room-start-guide">自分の考えが決まったら、開始ボタンを押してね。</p>
+<p id="room-kind"></p><div class="controls"><button class="primary" id="room-start" type="button">開始</button><button id="room-guide" type="button">案内を聞く</button><button class="primary" id="room-talk" type="button" hidden>自分が話す</button><button id="room-stop" hidden>終わる</button><button id="room-audio" hidden>声を聞く</button></div>
 <p id="room-status" role="status"></p><div id="room-log" role="log"></div>
 <form id="room-form" hidden><label for="room-text">文字で話す</label><div class="controls"><input id="room-text" maxlength="300"><button>伝える</button></div></form>
 </div>
@@ -855,6 +856,7 @@ function mountRoom(root, bridge) {
   const dictionary={'人数':'にんずう','組':'くみ','手伝':'てつだ','二人':'ふたり',"貸":"か","一周":"いっしゅう","部屋":"へや","決":"き","交代":"こうたい","一回":"いっかい","代":"か"};
   Object.assign(dictionary,{"赤色":"あかいろ","青色":"あおいろ","黄色":"きいろ","短":"みじか","先":"さき","小":"ちい","開":"ひら","光":"ひか","帽子":"ぼうし","子犬":"こいぬ","一枚":"いちまい","後":"うし","足":"あし","通":"とお","逃":"に","最初":"さいしょ","切符":"きっぷ","四角":"しかく","広":"ひろ","端末":"たんまつ","合成音声":"ごうせいおんせい","合成":"ごうせい","問題":"もんだい","音声会話": "おんせいかいわ", "マイク音声": "まいくおんせい", "音声認識": "おんせいにんしき", "会話": "かいわ", "用意": "ようい", "音声": "おんせい", "送": "おく", "試": "ため", "音": "おと", "声": "こえ", "聞": "き", "話題": "わだい", "話中": "はなしちゅう", "選": "えら", "伝": "つた", "話": "はなし", "終": "お", "始": "はじ", "文字": "もじ", "参加": "さんか", "準備": "じゅんび", "設定": "せってい", "許可": "きょか", "通信状態": "つうしんじょうたい", "確認": "かくにん", "返事": "へんじ", "受": "う", "取": "と", "接続": "せつぞく", "問題": "もんだい", "一度": "いちど", "終了": "しゅうりょう", "使": "つか", "赤": "あか", "電車": "でんしゃ", "何度": "なんど", "何": "なに", "遊": "あそ", "大": "おお", "箱": "はこ", "散歩": "さんぽ", "友達": "ともだち", "案内": "あんない", "散": "ち", "困": "こま", "見": "み", "入": "はい", "子": "こ", "自分": "じぶん", "積": "つ", "木": "き", "塔": "とう", "倒": "たお", "店": "みせ", "役": "やく", "輪": "わ", "線路": "せんろ", "伸": "の", "私": "わたし", "駅": "えき", "作": "つく", "僕": "ぼく", "運転手": "うんてんしゅ", "出発": "しゅっぱつ", "脱線": "だっせん", "欲": "ほ", "客": "きゃく", "乗": "の", "中": "なか", "丸": "まる", "窓": "まど", "屋根": "やね", "暗": "くら", "橋": "はし", "上": "うえ", "落": "お", "葉": "ば", "道": "みち", "踏": "ふ", "屋": "や", "前": "まえ", "匂": "にお", "次": "つぎ", "来": "く", "坂": "さか", "走": "はし", "実": "み", "机": "つくえ", "下": "した", "今": "いま", "絵": "え", "描": "か", "拾": "ひろ", "青": "あお", "転": "ころ", "鬼": "おに", "続": "つづ", "一緒": "いっしょ", "苦手": "にがて", "手": "て", "振": "ふ", "置": "お", "横": "よこ", "長": "なが", "高": "たか", "二": "ふた", "並": "なら", "立": "た", "軽": "かる", "金": "かね", "好": "す", "買": "か", "行": "い", "番": "ばん", "一個": "いっこ", "品物": "しなもの", "速": "はや", "通": "とお", "過": "す", "直線": "ちょくせん", "止": "と", "顔": "かお", "出": "で", "持": "も", "黄色": "きいろ", "同": "おな", "一": "いち", "思": "おも", "少": "すこ", "考": "かんが", "相談": "そうだん", "誰": "だれ", "頼": "たの"});
   Object.assign(dictionary,{"今度": "こんど", "秘密": "ひみつ", "分": "ぶん", "途中": "とちゅう", "車輪": "しゃりん", "回": "まわ", "返": "かえ", "真": "ま", "出口": "でぐち", "今日": "きょう", "穴": "あな", "目": "め", "口": "くち", "靴下": "くつした", "食": "た", "寝": "ね", "船": "ふね", "影": "かげ", "歩": "ある", "白": "しろ", "線": "せん", "耳": "みみ", "生": "は", "雲": "くも", "台風": "たいふう", "紫": "むらさき", "逆": "さか", "一本": "いっぽん", "休": "やす", "靴": "くつ", "隠": "かく", "全部": "ぜんぶ", "足り": "たり", "息": "いき", "指": "ゆび", "背": "せ", "閉": "し", "買い物": "かいもの", "粉々": "こなごな", "百段": "ひゃくだん"});
+  Object.assign(dictionary,{開始:'かいし',押:'お',決:'き'});
   const pattern=new RegExp(Object.keys(dictionary).sort((a,b)=>b.length-a.length).join('|'),'gu');
   function annotate(text){
     const fragment=document.createDocumentFragment();let offset=0;
@@ -870,12 +872,26 @@ function mountRoom(root, bridge) {
     fragment.append(text.slice(offset));return fragment;
   }
   function write(node,text){node.replaceChildren(annotate(text));}
+  let run = null;
+  const guideButton = el('room-guide');
+  const guideLines = ['room-turn-guide','room-start-guide'].map(id=>el(id).textContent);
   function question(){write(el('room-question'),roomTopics[el('room-topic').value]);}
-  el('room-topic').onchange=question;question();
-  for(const sel of ['#mode-room','#room h2','#room-notes-title','#room label','#room button','.room-conversation > p:not([id])']){
+  function playGuide(){
+    const synthesis = window.speechSynthesis;
+    if (run || !synthesis) return;
+    const topic = roomTopics[el('room-topic').value];
+    const utterance = japaneseUtterance(synthesis,[topic,...guideLines].join(' '));
+    utterance.rate = .93;
+    synthesis.cancel();
+    synthesis.speak(utterance);
+  }
+  guideButton.hidden=!window.speechSynthesis;
+  guideButton.onclick=playGuide;
+  el('room-topic').onchange=()=>{question();playGuide();};
+  question();
+  for(const sel of ['#mode-room','#room h2','#room-notes-title','#room label','#room button','#room-turn-guide','#room-start-guide']){
     root.querySelectorAll(sel).forEach(node=>write(node,node.textContent));
   }
-  let run = null;
   const later = (r, fn, ms) => {
     const id = setTimeout(() => {r.timers.delete(id); if (run === r) fn();},ms);
     r.timers.add(id); return id;
@@ -915,6 +931,7 @@ function mountRoom(root, bridge) {
     }
     el('room-audio').hidden=true; el('room-start').disabled=false; el('room-stop').hidden=true;
     el('room-talk').hidden=true; el('room-talk').disabled=false;
+    guideButton.hidden=!window.speechSynthesis;
     el('room-count').disabled=false;el('room-topic').disabled=false; el('room-form').hidden=true;
     write(status,message);
   }
@@ -939,21 +956,27 @@ function mountRoom(root, bridge) {
     }
     deviceVoice(r,who,words,end);
   }
+  function japaneseUtterance(synthesis, words, speaker = 0) {
+    const spoken = words.replace(/　+/g,' ').replace(/…{2,}/g,'…');
+    const u = new SpeechSynthesisUtterance(spoken);
+    u.lang='ja-JP';
+    const voices=synthesis.getVoices().filter(v=>/^ja(?:[-_]|$)/i.test(v.lang));
+    const natural=voices.filter(v=>/natural|neural|premium|enhanced|高品質|拡張|プレミアム/i.test(v.name));
+    const voice=natural.length ? natural[speaker % natural.length]
+      : voices.find(v=>v.default) ?? voices[0];
+    if (voice) u.voice=voice;
+    return u;
+  }
   function deviceVoice(r, who, words, end) {
     const synthesis = window.speechSynthesis;
     if (!synthesis) {end?.(); return;}
     const seq=++r.utterance;
-    const spoken = words.replace(/　+/g,' ').replace(/…{2,}/g,'…');
-    const u = new SpeechSynthesisUtterance(spoken);
+    const actor=r.cast[who];
+    const u=japaneseUtterance(synthesis,words,actor.voice);
     const delivery=deliveries.find(entry=>entry.pattern.test(words));
-    u.lang='ja-JP'; u.volume=r.cast[who].volume;
+    u.volume=actor.volume;
     u.rate=.98*(delivery?.rate ?? 1);
     u.pitch=1+(delivery?.pitch ?? 0)*.5;
-    const voices=synthesis.getVoices().filter(v=>/^ja(?:[-_]|$)/i.test(v.lang));
-    const natural=voices.filter(v=>/natural|neural|premium|enhanced|高品質|拡張|プレミアム/i.test(v.name));
-    const voice=natural.length ? natural[r.cast[who].voice % natural.length]
-      : voices.find(v=>v.default) ?? voices[0];
-    if (voice) u.voice=voice;
     let done=false;
     const complete=()=>{if (!done && run===r && r.utterance===seq) {done=true; end?.();}};
     const watchdog=later(r,()=>{if(!done && r.utterance===seq){synthesis.cancel();complete();}},Math.max(9000,words.length*350));
@@ -1203,6 +1226,7 @@ function mountRoom(root, bridge) {
   }
   el('room-audio').onclick=()=>{run?.audio?.play().then(()=>{el('room-audio').hidden=true;}).catch(()=>{});};
   el('room-start').onclick=()=>{
+    window.speechSynthesis?.cancel();
     finish('準備しています…');log.replaceChildren();
     opinions.replaceChildren();
     const cast=makeCast(Number(el('room-count').value));
@@ -1212,6 +1236,7 @@ function mountRoom(root, bridge) {
       id:Date.now()+'-'+Math.random().toString(36).slice(2),timers:new Set(),used:new Set(),deck:[],thoughts:cast.map(()=>[]),streak:0,count:0,who:0,utterance:0,
       transcriptRows:new Map()};
     run=r;el('room-start').disabled=true;el('room-topic').disabled=true;el('room-stop').hidden=false;
+    guideButton.hidden=true;
     r.leave=()=>finish('');window.addEventListener('pagehide',r.leave);
     r.observer=new MutationObserver(()=>{if(run===r && !root.isConnected) finish('');});
     r.observer.observe(document.documentElement,{childList:true,subtree:true});
@@ -1224,7 +1249,7 @@ function mountRoom(root, bridge) {
   el('room-stop').onclick=()=>finish('お話を終わりました。');
   el('room-form').onsubmit=e=>{e.preventDefault();const field=el('room-text'),words=field.value.trim();
     if(run && words){field.value='';textTurn(run,words);}};
-  return {stop:()=>{finish('');el('room-audio').hidden=true;},update(data){
+  return {playGuide,stop:()=>{finish('');el('room-audio').hidden=true;},update(data){
     write(el('room-kind'),data.roomAI?'AI音声会話（OpenAIにマイク音声を送ります）':data.roomTTS?'お試し会話（AIの合成音声）':'お試し会話（端末の声）');
     const r=run,answer=data.roomAnswer;
     if(r?.clipId && data.clip?.id===r.clipId)r.playClip(data.clip);
@@ -2011,13 +2036,13 @@ function changeMode(inRoom) {
   $('mode-room').setAttribute('aria-pressed',String(inRoom));
 }
 $('mode-case').onclick=()=>changeMode(false);
-$('mode-room').onclick=()=>changeMode(true);
+$('mode-room').onclick=()=>{changeMode(true);room.playGuide();};
 if (hasMicEntry) {
   const destination = entryMic === 'ask-mic' ? 'quick-mic-a' : entryMic;
   changeMode(false);
   showStep(destination === 'verdict-mic' ? 2 : 1,false);
   $(destination).focus();
-}
+} else room.playGuide();
 return data=>{updateSaveStatus(data);room.update(data);};
 }
 const games = new WeakMap();
