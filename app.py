@@ -406,7 +406,11 @@ ROOM_DELIVERY = [
     ("^あ[、ー]|速っ|見つけた", "目の前で気づいた驚きが最初の一声ににじむ。そのあと自然に話す。", 1.04, 0.06),
     ("[！!]|出発|やった", "楽しくて声が弾む。叫ばず、語のまとまりを滑らかにつなぐ。", 1.05, 0.05),
 ]
-ROOM_SPEECH_DIRECTION = "遊んでいる最中に隣の子へ話す自然な口語。文節を滑らかにつなぎ、気持ちが動く言葉だけに強弱をつける。単語ごとに区切らず、芝居がかった声や朗読調は避ける。"
+ROOM_SPEECH_DIRECTION = (
+    "遊びながら隣の子に話す、普段の日本語。助詞は前の言葉につなげ、意味のまとまりごとに話す。"
+    "文の切れ目だけに短く間を置き、最後まで自然な速さで話す。"
+    "声の高低は控えめに。語尾の引き伸ばし、芝居がかった声、朗読調は避ける。"
+)
 
 
 @st.cache_data(max_entries=200, ttl=86400, show_spinner=False)
@@ -609,6 +613,7 @@ GAME_HTML = r'''<div class="oka-game" lang="ja">
 <button type="button" id="mode-case" aria-pressed="false">赤い電車の さいてい</button></nav>
 <section id="room" class="procedure">
 <h2>みんなでお話</h2>
+<div class="room-layout"><div class="room-conversation">
 <label for="room-count">友達の人数</label> <select id="room-count"><option value="1">1人</option><option value="2">2人</option><option value="3" selected>3人</option><option value="4">4人</option><option value="5">5人</option><option value="6">6人</option><option value="7">7人</option><option value="8">8人</option><option value="9">9人</option><option value="10">10人</option><option value="11">11人</option><option value="12">12人</option><option value="13">13人</option><option value="14">14人</option><option value="15">15人</option><option value="16">16人</option><option value="17">17人</option><option value="18">18人</option><option value="19">19人</option><option value="20">20人</option><option value="21">21人</option><option value="22">22人</option><option value="23">23人</option><option value="24">24人</option><option value="25">25人</option><option value="26">26人</option><option value="27">27人</option><option value="28">28人</option><option value="29">29人</option><option value="30">30人</option></select> ＋ 自分<p id="room-names"></p>
 <label for="room-topic">話題を選ぶ</label>
 <select id="room-topic"><option value="train">電車（でんしゃ）</option><option value="box">箱（はこ）</option><option value="walk">散歩（さんぽ）</option><option value="crayons">クレヨン</option><option value="join">遊びの輪（あそびのわ）</option><option value="tower">積み木（つみき）</option><option value="role">お店の役（おみせのやく）</option></select><p id="room-question"></p>
@@ -616,6 +621,11 @@ GAME_HTML = r'''<div class="oka-game" lang="ja">
 <p id="room-kind"></p><div class="controls"><button class="primary" id="room-start">マイクで始める</button><button id="room-stop" hidden>終わる</button><button id="room-audio" hidden>声を聞く</button></div>
 <p id="room-status" role="status"></p><div id="room-log" role="log"></div>
 <form id="room-form" hidden><label for="room-text">文字で話す</label><div class="controls"><input id="room-text" maxlength="300"><button>伝える</button></div></form>
+</div>
+<aside class="room-notes" aria-labelledby="room-notes-title">
+<h3 id="room-notes-title">自分の意見</h3>
+<ol id="room-opinions"></ol>
+</aside></div>
 </section><div id="case-screen" hidden>
 <section class="case" aria-labelledby="case-title">
   <div><small>第1話</small><h1 id="case-title">赤い電車は、どっちが先？</h1><p>赤い電車のおもちゃが一つ。はるも、そうたも「ぼくが先に使いたい」と言っています。二人に話を聞いて、どうするか決めてください。</p></div>
@@ -722,6 +732,13 @@ GAME_HTML = r'''<div class="oka-game" lang="ja">
 
 GAME_CSS = r'''
 #room{padding:clamp(14px,4vw,28px)}#room-topic,#room-text{font:inherit;max-width:100%;min-height:44px}#room-log{max-height:36vh;overflow:auto}#room-log p{margin:.4em 0}#room-kind{font-size:.85em}nav button[aria-pressed=true]{background:#1d4640;color:white}
+.room-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:start;gap:16px;margin-top:10px}
+.room-conversation{min-width:0}
+.room-notes{border:1px solid var(--line);border-radius:10px;background:var(--paper);padding:12px 16px;overflow-wrap:anywhere}
+.room-notes ol{margin:8px 0 0;padding-inline-start:1.45em}
+.room-notes ol:empty{display:none}
+.room-notes li+li{margin-top:6px}
+@media(max-width:520px){.room-layout{grid-template-columns:minmax(0,1fr)}}
 .oka-game{color-scheme:light;--ink:#163934;--paper:#f8f4e9;--white:#fffdf7;--line:#dcd8c9;--red:#a63831;--soft:#52655e;--gold:#f4ce7f}
 *{box-sizing:border-box}.oka-game{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 system-ui,"Hiragino Sans",Meiryo,sans-serif}
 button,input,textarea{font:inherit}button{cursor:pointer;border:1px solid var(--line);background:var(--white);color:var(--ink);border-radius:8px;min-height:44px;padding:8px 14px;font-weight:700}button:disabled{opacity:.55;cursor:default}button:hover:not(:disabled){border-color:var(--ink)}:focus-visible{outline:3px solid #ad5631;outline-offset:3px}[hidden]{display:none!important}
@@ -752,7 +769,7 @@ h2{font-size:1.3rem;margin:0 0 5px}h3{font-size:1rem;margin:0}
 .compose{border-top:1px solid var(--line);margin-top:12px;padding-top:8px}
 .compose label,#verdict-form label{display:block;font-weight:750;margin-bottom:4px}
 textarea{width:100%;display:block;min-height:48px;resize:vertical;padding:8px 10px;border:1px solid #aaa99c;border-radius:8px;background:white;color:var(--ink)}
-.oka-game .voice-input{color:#123b82}
+.oka-game .voice-input{color:#001b50;font-weight:750}
 .controls{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .primary{background:var(--ink);color:#fff;border-color:var(--ink)}
 .decide{background:var(--red);color:#fff;border-color:var(--red)}
@@ -792,7 +809,7 @@ rt{font-size:.62em;line-height:1}
 GAME_JS = r'''
 function mountRoom(root, bridge) {
   const el = id => root.querySelector('#' + id);
-  const log = el('room-log'), status = el('room-status');
+  const log = el('room-log'), status = el('room-status'), opinions = el('room-opinions');
   const roles = ''' + json.dumps(ROOM_ROLES, ensure_ascii=False) + r''';
   const names = ''' + json.dumps(ROOM_NAMES, ensure_ascii=False) + r''';
   function shuffled(items){
@@ -860,7 +877,7 @@ function mountRoom(root, bridge) {
   }
   function question(){write(el('room-question'),roomTopics[el('room-topic').value]);}
   el('room-topic').onchange=question;question();
-  for(const sel of ['#mode-room','#room h2','#room label','#room button','#room > p:not([id])']){
+  for(const sel of ['#mode-room','#room h2','#room-notes-title','#room label','#room button','.room-conversation > p:not([id])']){
     root.querySelectorAll(sel).forEach(node=>write(node,node.textContent));
   }
   let run = null;
@@ -876,10 +893,22 @@ function mountRoom(root, bridge) {
     log.append(p); if(log.children.length>150)log.firstElementChild.remove(); log.scrollTop = log.scrollHeight;
     return p;
   }
+  function addOpinion(words, fromVoice, note = document.createElement('li')) {
+    const content = words.replace(/[\s\p{P}]/gu,'');
+    if (!content || /^(?:うん|はい|えーと|えっと|あの|ありがとう|こんにちは|こんばんは|おはよう)$/.test(content)) {
+      note.remove();
+      return;
+    }
+    note.classList.toggle('voice-input',fromVoice);
+    write(note,words);
+    note.hidden = false;
+    if (!note.parentNode) opinions.append(note);
+  }
   function finish(message) {
     const r = run;
     run = null;
     if (r) {
+      for (const {note} of r.transcriptRows.values()) note.remove();
       for (const id of r.timers) clearTimeout(id);
       r.rec?.abort(); r.pc?.close();
       r.stream?.getTracks().forEach(t=>t.stop());
@@ -915,27 +944,30 @@ function mountRoom(root, bridge) {
     deviceVoice(r,who,words,end);
   }
   function deviceVoice(r, who, words, end) {
-    if (!window.speechSynthesis) {end?.(); return;}
+    const synthesis = window.speechSynthesis;
+    if (!synthesis) {end?.(); return;}
     const seq=++r.utterance;
-    const u = new SpeechSynthesisUtterance(words);
+    const spoken = words.replace(/　+/g,' ').replace(/…{2,}/g,'…');
+    const u = new SpeechSynthesisUtterance(spoken);
     const delivery=deliveries.find(entry=>entry.pattern.test(words));
     u.lang='ja-JP'; u.volume=r.cast[who].volume;
-    u.rate=[1.04,1,1.02][r.cast[who].voice]*(delivery?.rate ?? 1);
-    u.pitch=1+(delivery?.pitch ?? 0);
-    const voices=speechSynthesis.getVoices().filter(v=>v.lang.startsWith('ja'));
-    const natural=voices.filter(v=>/natural|neural|premium|enhanced|高品質|子供|こども/i.test(v.name));
-    const pool=natural.length?natural:voices;
-    if (pool.length) u.voice=pool[who % pool.length];
+    u.rate=.98*(delivery?.rate ?? 1);
+    u.pitch=1+(delivery?.pitch ?? 0)*.5;
+    const voices=synthesis.getVoices().filter(v=>/^ja(?:[-_]|$)/i.test(v.lang));
+    const natural=voices.filter(v=>/natural|neural|premium|enhanced|高品質|拡張|プレミアム/i.test(v.name));
+    const voice=natural.length ? natural[r.cast[who].voice % natural.length]
+      : voices.find(v=>v.default) ?? voices[0];
+    if (voice) u.voice=voice;
     let done=false;
     const complete=()=>{if (!done && run===r && r.utterance===seq) {done=true; end?.();}};
-    const watchdog=later(r,()=>{if(!done && r.utterance===seq){speechSynthesis.cancel();complete();}},Math.max(9000,words.length*350));
+    const watchdog=later(r,()=>{if(!done && r.utterance===seq){synthesis.cancel();complete();}},Math.max(9000,words.length*350));
     u.onend=u.onerror=()=>{clearTimeout(watchdog);r.timers.delete(watchdog);complete();};
-    speechSynthesis.speak(u);
+    synthesis.speak(u);
   }
   function schedule(r) {
     clearNext(r);
     if (r.child || r.busy) return;
-    r.next=later(r,()=>turn(r),180+Math.random()*680+(Math.random()<0.12?750:0));
+    r.next=later(r,()=>turn(r),420+Math.random()*570+(Math.random()<0.12?600:0));
   }
   function send(r,event) {
     if (r.channel?.readyState!=='open') return false;
@@ -996,6 +1028,7 @@ function mountRoom(root, bridge) {
   function textTurn(r,words,fromVoice = false) {
     for(const old of r.echoes)old.until=Math.min(old.until,Date.now()+2200);
     clearNext(r); line('自分',words,fromVoice);
+    addOpinion(words,fromVoice);
     if (r.live) {
       if (r.busy) {
         if (!r.ended) send(r,{type:'response.cancel'});
@@ -1051,21 +1084,29 @@ function mountRoom(root, bridge) {
     switch(event.type) {
       case 'input_audio_buffer.speech_started': interrupt(r); break;
       case 'input_audio_buffer.speech_stopped': r.child=false; break;
-      case 'input_audio_buffer.committed':
+      case 'input_audio_buffer.committed': {
         r.child=false; r.pending=true;
-        r.transcriptRows.set(event.item_id,line('自分','🎙'));
+        const note = document.createElement('li');
+        note.hidden = true;
+        opinions.append(note);
+        r.transcriptRows.set(event.item_id,{row:line('自分','🎙'),note});
         respond(r); break;
+      }
       case 'conversation.item.input_audio_transcription.completed': {
-        const row = r.transcriptRows.get(event.item_id);
+        const entry = r.transcriptRows.get(event.item_id);
         r.transcriptRows.delete(event.item_id);
+        if (!entry) break;
+        const {row,note} = entry;
         const words = event.transcript?.trim();
-        if (row && words) {
+        if (words) {
           row.classList.add('voice-input');
           write(row,'自分　'+words);
-        }
+          addOpinion(words,true,note);
+        } else note.remove();
         break;
       }
       case 'conversation.item.input_audio_transcription.failed':
+        r.transcriptRows.get(event.item_id)?.note.remove();
         r.transcriptRows.delete(event.item_id); break;
       case 'output_audio_buffer.started':
         if(r.cast.length>1 && r.count===2 && !r.child) r.overlap=later(r,()=>{
@@ -1111,6 +1152,7 @@ function mountRoom(root, bridge) {
   el('room-audio').onclick=()=>{run?.audio?.play().then(()=>{el('room-audio').hidden=true;}).catch(()=>{});};
   el('room-start').onclick=()=>{
     finish('準備しています…');log.replaceChildren();
+    opinions.replaceChildren();
     const cast=makeCast(Number(el('room-count').value));
     el('room-count').disabled=true;
     el('room-names').textContent=cast.map(child=>child.name).join('・');
