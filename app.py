@@ -518,7 +518,8 @@ def room_answer(event, api_key):
             "犯罪や危険行為を提案・肯定・具体化しない。様子を見る、自分の遊びを続けるなどの意見も認める。困りごとでも唯一の正解や美談を押しつけない。自分が困る題材では一人称で話す。子どもの考えを決めつけず、聞こえなかった場合だけ短く聞き返す。"
             "沈黙を急かさず、質問攻めにしない。参加者の台詞を代弁しない。"
         ),
-        "audio": {"input": {"turn_detection": {"type": "server_vad", "threshold": 0.4,
+        "audio": {"input": {"transcription": {"model": "gpt-4o-mini-transcribe", "language": "ja"},
+                    "turn_detection": {"type": "server_vad", "threshold": 0.4,
                     "prefix_padding_ms": 400, "silence_duration_ms": 850,
                     "create_response": False, "interrupt_response": True}},
                   "output": {"voice": "shimmer"}},
@@ -601,12 +602,12 @@ def main():
 
 
 GAME_HTML = r'''<div class="oka-game" lang="ja">
-<header><div class="bar"><span class="brand">大岡越前チャレンジ</span><label><input id="voice" type="checkbox" checked> 読み上げ</label></div></header>
+<header><div class="bar"><span class="brand">大岡越前チャレンジ</span><label hidden><input id="voice" type="checkbox" checked> 読み上げ</label></div></header>
 <main>
 <nav class="controls" aria-label="あそびをえらぶ" style="margin-bottom:14px">
-<button type="button" id="mode-case" aria-pressed="true">赤い電車の さいてい</button>
-<button type="button" id="mode-room" aria-pressed="false">みんなでお話</button></nav>
-<section id="room" class="procedure" hidden>
+<button type="button" id="mode-room" aria-pressed="true">みんなでお話</button>
+<button type="button" id="mode-case" aria-pressed="false">赤い電車の さいてい</button></nav>
+<section id="room" class="procedure">
 <h2>みんなでお話</h2>
 <label for="room-count">友達の人数</label> <select id="room-count"><option value="1">1人</option><option value="2">2人</option><option value="3" selected>3人</option><option value="4">4人</option><option value="5">5人</option><option value="6">6人</option><option value="7">7人</option><option value="8">8人</option><option value="9">9人</option><option value="10">10人</option><option value="11">11人</option><option value="12">12人</option><option value="13">13人</option><option value="14">14人</option><option value="15">15人</option><option value="16">16人</option><option value="17">17人</option><option value="18">18人</option><option value="19">19人</option><option value="20">20人</option><option value="21">21人</option><option value="22">22人</option><option value="23">23人</option><option value="24">24人</option><option value="25">25人</option><option value="26">26人</option><option value="27">27人</option><option value="28">28人</option><option value="29">29人</option><option value="30">30人</option></select> ＋ 自分<p id="room-names"></p>
 <label for="room-topic">話題を選ぶ</label>
@@ -615,7 +616,7 @@ GAME_HTML = r'''<div class="oka-game" lang="ja">
 <p id="room-kind"></p><div class="controls"><button class="primary" id="room-start">マイクで始める</button><button id="room-stop" hidden>終わる</button><button id="room-audio" hidden>声を聞く</button></div>
 <p id="room-status" role="status"></p><div id="room-log" role="log"></div>
 <form id="room-form" hidden><label for="room-text">文字で話す</label><div class="controls"><input id="room-text" maxlength="300"><button>伝える</button></div></form>
-</section><div id="case-screen">
+</section><div id="case-screen" hidden>
 <section class="case" aria-labelledby="case-title">
   <div><small>第1話</small><h1 id="case-title">赤い電車は、どっちが先？</h1><p>赤い電車のおもちゃが一つ。はるも、そうたも「ぼくが先に使いたい」と言っています。二人に話を聞いて、どうするか決めてください。</p></div>
   <div class="art" aria-hidden="true"><div class="rail"></div><div class="toy"><i></i><i></i><i></i></div></div>
@@ -751,6 +752,7 @@ h2{font-size:1.3rem;margin:0 0 5px}h3{font-size:1rem;margin:0}
 .compose{border-top:1px solid var(--line);margin-top:12px;padding-top:8px}
 .compose label,#verdict-form label{display:block;font-weight:750;margin-bottom:4px}
 textarea{width:100%;display:block;min-height:48px;resize:vertical;padding:8px 10px;border:1px solid #aaa99c;border-radius:8px;background:white;color:var(--ink)}
+.oka-game .voice-input{color:#123b82}
 .controls{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .primary{background:var(--ink);color:#fff;border-color:var(--ink)}
 .decide{background:var(--red);color:#fff;border-color:var(--red)}
@@ -867,10 +869,12 @@ function mountRoom(root, bridge) {
     r.timers.add(id); return id;
   };
   function clearNext(r) {clearTimeout(r.next); r.timers.delete(r.next);}
-  function line(name, words) {
+  function line(name, words, fromVoice = false) {
     const p = document.createElement('p');
+    p.classList.toggle('voice-input', fromVoice);
     write(p,name + '　' + words);
     log.append(p); if(log.children.length>150)log.firstElementChild.remove(); log.scrollTop = log.scrollHeight;
+    return p;
   }
   function finish(message) {
     const r = run;
@@ -989,9 +993,9 @@ function mountRoom(root, bridge) {
     window.speechSynthesis?.cancel();
     write(status,'聞いているよ…');
   }
-  function textTurn(r,words) {
+  function textTurn(r,words,fromVoice = false) {
     for(const old of r.echoes)old.until=Math.min(old.until,Date.now()+2200);
-    clearNext(r); line('自分',words);
+    clearNext(r); line('自分',words,fromVoice);
     if (r.live) {
       if (r.busy) {
         if (!r.ended) send(r,{type:'response.cancel'});
@@ -1029,7 +1033,7 @@ function mountRoom(root, bridge) {
           if(!e.results[i].isFinal || !words) continue;
           const key=echoKey(words);
           if(key.length>=3 && r.echoes.some(x=>Date.now()<x.until && x.key.includes(key))) continue;
-          textTurn(r,words);
+          textTurn(r,words,true);
         }
       };
       rec.onend=()=>{if(run===r && !r.micFailed) later(r,startMic,300);};
@@ -1048,7 +1052,21 @@ function mountRoom(root, bridge) {
       case 'input_audio_buffer.speech_started': interrupt(r); break;
       case 'input_audio_buffer.speech_stopped': r.child=false; break;
       case 'input_audio_buffer.committed':
-        r.child=false; r.pending=true; line('自分','🎙'); respond(r); break;
+        r.child=false; r.pending=true;
+        r.transcriptRows.set(event.item_id,line('自分','🎙'));
+        respond(r); break;
+      case 'conversation.item.input_audio_transcription.completed': {
+        const row = r.transcriptRows.get(event.item_id);
+        r.transcriptRows.delete(event.item_id);
+        const words = event.transcript?.trim();
+        if (row && words) {
+          row.classList.add('voice-input');
+          write(row,'自分　'+words);
+        }
+        break;
+      }
+      case 'conversation.item.input_audio_transcription.failed':
+        r.transcriptRows.delete(event.item_id); break;
       case 'output_audio_buffer.started':
         if(r.cast.length>1 && r.count===2 && !r.child) r.overlap=later(r,()=>{
           if(!r.busy || r.child || r.played) return;
@@ -1097,7 +1115,8 @@ function mountRoom(root, bridge) {
     el('room-count').disabled=true;
     el('room-names').textContent=cast.map(child=>child.name).join('・');
     const r={cast,topic:el('room-topic').value,live:!!bridge.data.roomAI,
-      id:Date.now()+'-'+Math.random().toString(36).slice(2),timers:new Set(),used:new Set(),echoes:[],deck:[],thoughts:cast.map(()=>[]),streak:0,count:0,who:0,utterance:0};
+      id:Date.now()+'-'+Math.random().toString(36).slice(2),timers:new Set(),used:new Set(),echoes:[],deck:[],thoughts:cast.map(()=>[]),streak:0,count:0,who:0,utterance:0,
+      transcriptRows:new Map()};
     run=r;el('room-start').disabled=true;el('room-topic').disabled=true;el('room-stop').hidden=false;
     r.leave=()=>finish('');window.addEventListener('pagehide',r.leave);
     r.observer=new MutationObserver(()=>{if(run===r && !root.isConnected) finish('');});
@@ -1433,17 +1452,21 @@ function askQuestion(event, recipient, field, status) {
   if (!question) return;
   stopListening();
   const result = answerQuestion(question,recipient);
-  recordReply(recipient,question,result);
+  recordReply(recipient,question,result,field.classList.contains('voice-input'));
   field.value = '';
+  field.classList.remove('voice-input');
   status.replaceChildren();
   setHint(gameRoot.querySelector('[data-question-hint="'+recipient+'"]'),false);
 }
-function recordReply(recipient, question, {keys,reply,check,condition}) {
+function recordReply(recipient, question, {keys,reply,check,condition}, fromVoice = false) {
   $('history').hidden = false;
   const entry = document.createElement('article');
   entry.className = 'turn';
   const query = document.createElement('small');
-  query.append(withReadings(people[recipient]+'への質問　'), question);
+  const questionText = document.createElement('span');
+  questionText.textContent = question;
+  questionText.classList.toggle('voice-input',fromVoice);
+  query.append(withReadings(people[recipient]+'への質問　'),questionText);
   const answer = document.createElement('p');
   const name = document.createElement('span');
   name.className = 'reply-name';
@@ -1554,6 +1577,7 @@ function stopListening() {
 }
 function setupMicrophone(buttonId, fieldId, statusId) {
   const button = $(buttonId), field = $(fieldId), status = $(statusId);
+  field.addEventListener('input', () => field.classList.remove('voice-input'));
   button.setAttribute('aria-pressed','false');
   button.setAttribute('aria-describedby',statusId);
   button.addEventListener('click', () => {
@@ -1590,6 +1614,7 @@ function setupMicrophone(buttonId, fieldId, statusId) {
     mic.onresult = event => {
       if (listening?.mic !== mic) return;
       field.value = event.results[0][0].transcript.slice(0,field.maxLength);
+      field.classList.add('voice-input');
       if (fieldId === 'verdict') $('verdict-check').hidden = true;
       finish('聞き取った内容を確認して送ってください。');
     };
@@ -1762,7 +1787,10 @@ function showOutcome(event) {
   suggestion = verdict;
   revising = false;
   settled = false;
-  $('verdict-line').replaceChildren(withReadings('あなたの案　'),verdict);
+  const verdictText = document.createElement('span');
+  verdictText.textContent = verdict;
+  verdictText.classList.toggle('voice-input',$('verdict').classList.contains('voice-input'));
+  $('verdict-line').replaceChildren(withReadings('あなたの案　'),verdictText);
   const responses = reactions(verdict);
   $('reactions').replaceChildren(...Object.values(people).map((name,index)=>{
     const card = document.createElement('div');
@@ -1789,6 +1817,7 @@ function startChallenge(next) {
     conversation[owner].topic = conversation[owner].pending = null;
     $('notes-'+owner).replaceChildren();
     $('quick-field-'+owner).value = '';
+    $('quick-field-'+owner).classList.remove('voice-input');
     $('quick-reply-'+owner).replaceChildren();
     $('quick-status-'+owner).replaceChildren();
     $('follow-up-'+owner).replaceChildren();
@@ -1798,6 +1827,7 @@ function startChallenge(next) {
   $('history').open = false;
   $('history').hidden = true;
   $('verdict').value = '';
+  $('verdict').classList.remove('voice-input');
   $('verdict-status').replaceChildren();
   $('verdict-line').replaceChildren();
   $('reactions').replaceChildren();
@@ -1872,11 +1902,6 @@ const entryMic = entryParams.get('mic');
 const entryLevel = entryParams.get('level');
 const hasMicEntry = micButtonIds.includes(entryMic) || entryMic === 'ask-mic';
 startChallenge(hasMicEntry && Object.hasOwn(levels,entryLevel) ? entryLevel : level);
-if (hasMicEntry) {
-  const destination = entryMic === 'ask-mic' ? 'quick-mic-a' : entryMic;
-  showStep(destination === 'verdict-mic' ? 2 : 1,false);
-  $(destination).focus();
-}
 
 const room = mountRoom(gameRoot,bridge);
 function changeMode(inRoom) {
@@ -1892,6 +1917,12 @@ function changeMode(inRoom) {
 }
 $('mode-case').onclick=()=>changeMode(false);
 $('mode-room').onclick=()=>changeMode(true);
+if (hasMicEntry) {
+  const destination = entryMic === 'ask-mic' ? 'quick-mic-a' : entryMic;
+  changeMode(false);
+  showStep(destination === 'verdict-mic' ? 2 : 1,false);
+  $(destination).focus();
+}
 return data=>{updateSaveStatus(data);room.update(data);};
 }
 const games = new WeakMap();
