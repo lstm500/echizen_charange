@@ -617,8 +617,8 @@ GAME_HTML = r'''<div class="oka-game" lang="ja">
 <label for="room-count">友達の人数</label> <select id="room-count"><option value="1">1人</option><option value="2">2人</option><option value="3" selected>3人</option><option value="4">4人</option><option value="5">5人</option><option value="6">6人</option><option value="7">7人</option><option value="8">8人</option><option value="9">9人</option><option value="10">10人</option><option value="11">11人</option><option value="12">12人</option><option value="13">13人</option><option value="14">14人</option><option value="15">15人</option><option value="16">16人</option><option value="17">17人</option><option value="18">18人</option><option value="19">19人</option><option value="20">20人</option><option value="21">21人</option><option value="22">22人</option><option value="23">23人</option><option value="24">24人</option><option value="25">25人</option><option value="26">26人</option><option value="27">27人</option><option value="28">28人</option><option value="29">29人</option><option value="30">30人</option></select> ＋ 自分<p id="room-names"></p>
 <label for="room-topic">話題を選ぶ</label>
 <select id="room-topic"><option value="train">電車（でんしゃ）</option><option value="box">箱（はこ）</option><option value="walk">散歩（さんぽ）</option><option value="crayons">クレヨン</option><option value="join">遊びの輪（あそびのわ）</option><option value="tower">積み木（つみき）</option><option value="role">お店の役（おみせのやく）</option></select><p id="room-question"></p>
-<p>話したくなったら入ってね。聞いていてもいいよ。</p>
-<p id="room-kind"></p><div class="controls"><button class="primary" id="room-start">マイクで始める</button><button id="room-stop" hidden>終わる</button><button id="room-audio" hidden>声を聞く</button></div>
+<p>話したくなったら「自分が話す」を押してね。聞いていてもいいよ。</p>
+<p id="room-kind"></p><div class="controls"><button class="primary" id="room-start">お話を始める</button><button class="primary" id="room-talk" type="button" hidden>自分が話す</button><button id="room-stop" hidden>終わる</button><button id="room-audio" hidden>声を聞く</button></div>
 <p id="room-status" role="status"></p><div id="room-log" role="log"></div>
 <form id="room-form" hidden><label for="room-text">文字で話す</label><div class="controls"><input id="room-text" maxlength="300"><button>伝える</button></div></form>
 </div>
@@ -856,25 +856,20 @@ function mountRoom(root, bridge) {
   Object.assign(dictionary,{"赤色":"あかいろ","青色":"あおいろ","黄色":"きいろ","短":"みじか","先":"さき","小":"ちい","開":"ひら","光":"ひか","帽子":"ぼうし","子犬":"こいぬ","一枚":"いちまい","後":"うし","足":"あし","通":"とお","逃":"に","最初":"さいしょ","切符":"きっぷ","四角":"しかく","広":"ひろ","端末":"たんまつ","合成音声":"ごうせいおんせい","合成":"ごうせい","問題":"もんだい","音声会話": "おんせいかいわ", "マイク音声": "まいくおんせい", "音声認識": "おんせいにんしき", "会話": "かいわ", "用意": "ようい", "音声": "おんせい", "送": "おく", "試": "ため", "音": "おと", "声": "こえ", "聞": "き", "話題": "わだい", "話中": "はなしちゅう", "選": "えら", "伝": "つた", "話": "はなし", "終": "お", "始": "はじ", "文字": "もじ", "参加": "さんか", "準備": "じゅんび", "設定": "せってい", "許可": "きょか", "通信状態": "つうしんじょうたい", "確認": "かくにん", "返事": "へんじ", "受": "う", "取": "と", "接続": "せつぞく", "問題": "もんだい", "一度": "いちど", "終了": "しゅうりょう", "使": "つか", "赤": "あか", "電車": "でんしゃ", "何度": "なんど", "何": "なに", "遊": "あそ", "大": "おお", "箱": "はこ", "散歩": "さんぽ", "友達": "ともだち", "案内": "あんない", "散": "ち", "困": "こま", "見": "み", "入": "はい", "子": "こ", "自分": "じぶん", "積": "つ", "木": "き", "塔": "とう", "倒": "たお", "店": "みせ", "役": "やく", "輪": "わ", "線路": "せんろ", "伸": "の", "私": "わたし", "駅": "えき", "作": "つく", "僕": "ぼく", "運転手": "うんてんしゅ", "出発": "しゅっぱつ", "脱線": "だっせん", "欲": "ほ", "客": "きゃく", "乗": "の", "中": "なか", "丸": "まる", "窓": "まど", "屋根": "やね", "暗": "くら", "橋": "はし", "上": "うえ", "落": "お", "葉": "ば", "道": "みち", "踏": "ふ", "屋": "や", "前": "まえ", "匂": "にお", "次": "つぎ", "来": "く", "坂": "さか", "走": "はし", "実": "み", "机": "つくえ", "下": "した", "今": "いま", "絵": "え", "描": "か", "拾": "ひろ", "青": "あお", "転": "ころ", "鬼": "おに", "続": "つづ", "一緒": "いっしょ", "苦手": "にがて", "手": "て", "振": "ふ", "置": "お", "横": "よこ", "長": "なが", "高": "たか", "二": "ふた", "並": "なら", "立": "た", "軽": "かる", "金": "かね", "好": "す", "買": "か", "行": "い", "番": "ばん", "一個": "いっこ", "品物": "しなもの", "速": "はや", "通": "とお", "過": "す", "直線": "ちょくせん", "止": "と", "顔": "かお", "出": "で", "持": "も", "黄色": "きいろ", "同": "おな", "一": "いち", "思": "おも", "少": "すこ", "考": "かんが", "相談": "そうだん", "誰": "だれ", "頼": "たの"});
   Object.assign(dictionary,{"今度": "こんど", "秘密": "ひみつ", "分": "ぶん", "途中": "とちゅう", "車輪": "しゃりん", "回": "まわ", "返": "かえ", "真": "ま", "出口": "でぐち", "今日": "きょう", "穴": "あな", "目": "め", "口": "くち", "靴下": "くつした", "食": "た", "寝": "ね", "船": "ふね", "影": "かげ", "歩": "ある", "白": "しろ", "線": "せん", "耳": "みみ", "生": "は", "雲": "くも", "台風": "たいふう", "紫": "むらさき", "逆": "さか", "一本": "いっぽん", "休": "やす", "靴": "くつ", "隠": "かく", "全部": "ぜんぶ", "足り": "たり", "息": "いき", "指": "ゆび", "背": "せ", "閉": "し", "買い物": "かいもの", "粉々": "こなごな", "百段": "ひゃくだん"});
   const pattern=new RegExp(Object.keys(dictionary).sort((a,b)=>b.length-a.length).join('|'),'gu');
-  function annotate(text, readingOnly=false){
-    const fragment=document.createDocumentFragment();let offset=0,phonetic='';
+  function annotate(text){
+    const fragment=document.createDocumentFragment();let offset=0;
     for(const match of text.matchAll(pattern)){
       const start=match.index,word=match[0],next=text.slice(start+word.length);
       const reading=word==='話' && /^[しすさせ]/.test(next)?'はな':
         word==='葉' && text[start-1]!=='ち'?'は':word==='入' && /^れ/.test(next)?'はい':dictionary[word];
-      const literal=text.slice(offset,start);phonetic+=literal+reading;
-      if(!readingOnly){const ruby=document.createElement('ruby'),rt=document.createElement('rt');
-        rt.textContent=reading;ruby.append(word,rt);fragment.append(literal,ruby);}
+      const ruby=document.createElement('ruby'),rt=document.createElement('rt');
+      rt.textContent=reading;ruby.append(word,rt);
+      fragment.append(text.slice(offset,start),ruby);
       offset=start+word.length;
     }
-    const tail=text.slice(offset);if(readingOnly)return phonetic+tail;
-    fragment.append(tail);return fragment;
+    fragment.append(text.slice(offset));return fragment;
   }
   function write(node,text){node.replaceChildren(annotate(text));}
-  function echoKey(text){
-    return annotate(text.normalize('NFKC'),true).replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-96))
-      .replace(/[ーっ]/g,'').replace(/[^ぁ-ゖa-z0-9]/gi,'');
-  }
   function question(){write(el('room-question'),roomTopics[el('room-topic').value]);}
   el('room-topic').onchange=question;question();
   for(const sel of ['#mode-room','#room h2','#room-notes-title','#room label','#room button','.room-conversation > p:not([id])']){
@@ -919,6 +914,7 @@ function mountRoom(root, bridge) {
       r.observer.disconnect();
     }
     el('room-audio').hidden=true; el('room-start').disabled=false; el('room-stop').hidden=true;
+    el('room-talk').hidden=true; el('room-talk').disabled=false;
     el('room-count').disabled=false;el('room-topic').disabled=false; el('room-form').hidden=true;
     write(status,message);
   }
@@ -991,7 +987,8 @@ function mountRoom(root, bridge) {
     actor.turns++;
     const engages=reply && Math.random()<(actor.kind==='kind'?.55:.21);
     if (r.live) {
-      r.ended=false; r.played=false;
+      r.ended=false; r.played=false; r.responseId=null;
+      r.audio.muted=false;
       r.audio.volume=r.cast[who].volume;
       send(r,{type:'response.create',response:{instructions:
         '幼児同士の架空の会話。題材は「'+roomTopics[el('room-topic').value]+'」。'+
@@ -1005,10 +1002,8 @@ function mountRoom(root, bridge) {
         : social && actor.kind==='ally' ? [buddy+'と同じ組がいい！',buddy+'、こっちで二人でやろ。',buddy+'がやるなら僕もやる。'][(actor.turns-1)%3]
         : social ? ['これ、使っていいよ。','僕、手伝うよ。','ちょっと持っててあげる。'][(actor.turns-1)%3]
         : engages ? r.localReply : nextLocalLine(r);
-      actor.last=words;line(actor.name,words); const echo={key:echoKey(words),until:Infinity};
-      for(const old of r.echoes)old.until=Math.min(old.until,Date.now()+2200);
-      r.echoes=r.echoes.filter(x=>x.until>Date.now());r.echoes.push(echo); r.speaking=true;
-      say(r,who,words,()=>{r.speaking=false; echo.until=Date.now()+2200; r.busy=false; schedule(r);});
+      actor.last=words;line(actor.name,words);
+      say(r,who,words,()=>{r.busy=false; schedule(r);});
     }
   }
   function respond(r) {
@@ -1020,28 +1015,90 @@ function mountRoom(root, bridge) {
     r.busy=false;
     if (r.pending) respond(r); else schedule(r);
   }
-  function interrupt(r) {
-    clearNext(r); clearTimeout(r.overlap); r.child=true;
+  function stopFriendVoice(r) {
+    ++r.utterance;
     window.speechSynthesis?.cancel();
-    write(status,'聞いているよ…');
+    r.clipId=null;
+    if(r.clipAudio){r.clipAudio.pause();r.clipAudio=null;}
+    if (!r.live) {
+      r.busy=false;
+    } else if (r.busy) {
+      r.audio.muted=true;
+      if (!r.ended) send(r,{type:'response.cancel'});
+      send(r,{type:'output_audio_buffer.clear'});
+    }
+  }
+  function closeMic(r, discard = false) {
+    clearTimeout(r.micTimer);
+    r.timers.delete(r.micTimer);
+    if (r.micOpen && r.live) {
+      r.stream.getAudioTracks().forEach(track=>{track.enabled=false;});
+      if (discard) send(r,{type:'input_audio_buffer.clear'});
+    }
+    r.micOpen=false;
+    r.speechItem=null;
+    const rec = r.rec;
+    r.rec=null;
+    if (discard) rec?.abort();
+    r.child=false;
+    el('room-talk').disabled=false;
+  }
+  function stopListening(r,message) {
+    closeMic(r,true);
+    write(status,message);
+    schedule(r);
+  }
+  function startListening(r) {
+    clearNext(r);
+    clearTimeout(r.overlap);
+    r.child=true;
+    el('room-talk').disabled=true;
+    stopFriendVoice(r);
+    write(status,'マイクを準備しています…');
+    // Let the speaker's remaining audio fade before opening the microphone.
+    r.micTimer=later(r,()=>{
+      r.micOpen=true;
+      r.micTimer=later(r,()=>stopListening(r,'聞き取れなかったよ。もう一度話してね。'),20000);
+      if (r.live) {
+        r.stream.getAudioTracks().forEach(track=>{track.enabled=true;});
+        write(status,'聞いているよ…');
+      } else startDeviceRecognition(r);
+    },600);
+  }
+  function startDeviceRecognition(r) {
+    const rec=new r.Recognition();
+    r.rec=rec;
+    rec.lang='ja-JP';
+    rec.onstart=()=>{if(run===r && r.rec===rec) write(status,'聞いているよ…');};
+    rec.onresult=e=>{
+      if(run!==r || r.rec!==rec || !r.micOpen) return;
+      const words=e.results[e.resultIndex][0].transcript.trim();
+      if (words && e.results[e.resultIndex].isFinal) {
+        closeMic(r,true);
+        textTurn(r,words,true);
+      }
+    };
+    rec.onend=()=>{
+      if(run===r && r.rec===rec) stopListening(r,'聞き取れなかったよ。もう一度話してね。');
+    };
+    rec.onerror=e=>{
+      if(run!==r || r.rec!==rec) return;
+      const noSpeech=e.error==='no-speech';
+      stopListening(r,noSpeech?'聞き取れなかったよ。もう一度話してね。':'マイクを使えません。文字で参加できます。');
+    };
+    try {rec.start();}
+    catch {stopListening(r,'マイクを使えません。文字で参加できます。');}
   }
   function textTurn(r,words,fromVoice = false) {
-    for(const old of r.echoes)old.until=Math.min(old.until,Date.now()+2200);
+    if (r.child) closeMic(r,true);
     clearNext(r); line('自分',words,fromVoice);
     addOpinion(words,fromVoice);
+    stopFriendVoice(r);
     if (r.live) {
-      if (r.busy) {
-        if (!r.ended) send(r,{type:'response.cancel'});
-        send(r,{type:'output_audio_buffer.clear'});
-      }
       send(r,{type:'conversation.item.create',item:{type:'message',role:'user',
         content:[{type:'input_text',text:words}]}});
       r.pending=true; respond(r);
     } else {
-      window.speechSynthesis?.cancel();
-      r.speaking=false; r.busy=false; r.child=false; r.clipId=null;
-      if(r.clipAudio){r.clipAudio.pause();r.clipAudio=null;}
-      ++r.utterance;
       const options=extras[r.topic];
       let matches=r.topic==='train' && /走|はし|速|はや/.test(words) ? options :
         r.topic==='box' && /窓|まど/.test(words) ? [options[0]] :
@@ -1055,37 +1112,22 @@ function mountRoom(root, bridge) {
     }
   }
   function local(r) {
-    const Rec=window.SpeechRecognition || window.webkitSpeechRecognition;
+    r.Recognition=window.SpeechRecognition || window.webkitSpeechRecognition;
+    el('room-talk').hidden=!r.Recognition;
     el('room-form').hidden=false;
-    if (Rec) {
-      const rec=new Rec(); r.rec=rec; rec.lang='ja-JP'; rec.continuous=true;
-      rec.onresult=e=>{
-        if(run!==r) return;
-        for(let i=e.resultIndex;i<e.results.length;i++){
-          const words=e.results[i][0].transcript.trim();
-          if(!e.results[i].isFinal || !words) continue;
-          const key=echoKey(words);
-          if(key.length>=3 && r.echoes.some(x=>Date.now()<x.until && x.key.includes(key))) continue;
-          textTurn(r,words,true);
-        }
-      };
-      rec.onend=()=>{if(run===r && !r.micFailed) later(r,startMic,300);};
-      rec.onerror=e=>{if(run===r && !['no-speech','aborted'].includes(e.error)){
-        r.micFailed=true; write(status,'マイクを使えません。文字で参加できます。');
-      }};
-      function startMic(){try{rec.start();}catch{r.micFailed=true;write(status,'マイクを使えません。文字で参加できます。');}}
-      startMic();
-    }
-    write(status,Rec?'お話中':'文字で参加できます。');
     turn(r);
+    if (!r.Recognition) write(status,'文字で参加できます。');
   }
   function notice(r,event) {
     if(run!==r) return;
     switch(event.type) {
-      case 'input_audio_buffer.speech_started': interrupt(r); break;
-      case 'input_audio_buffer.speech_stopped': r.child=false; break;
+      case 'input_audio_buffer.speech_started':
+        if (r.micOpen) r.speechItem=event.item_id;
+        break;
       case 'input_audio_buffer.committed': {
-        r.child=false; r.pending=true;
+        if (!r.micOpen || !r.speechItem || r.speechItem!==event.item_id) break;
+        closeMic(r);
+        r.pending=true;
         const note = document.createElement('li');
         note.hidden = true;
         opinions.append(note);
@@ -1108,21 +1150,28 @@ function mountRoom(root, bridge) {
       case 'conversation.item.input_audio_transcription.failed':
         r.transcriptRows.get(event.item_id)?.note.remove();
         r.transcriptRows.delete(event.item_id); break;
+      case 'response.created':
+        r.responseId=event.response.id; break;
       case 'output_audio_buffer.started':
+        if (event.response_id!==r.responseId) break;
         if(r.cast.length>1 && r.count===2 && !r.child) r.overlap=later(r,()=>{
           if(!r.busy || r.child || r.played) return;
           const other=(r.who+1)%r.cast.length; line(r.cast[other].name,'うん'); say(r,other,'うん');
         },380);
         break;
       case 'response.output_audio_transcript.done':
+        if (event.response_id!==r.responseId) break;
         if(event.transcript){r.cast[r.who].last=event.transcript;r.lastVoice=r.cast[r.who].name+'「'+event.transcript+'」';line(r.cast[r.who].name,event.transcript);} break;
       case 'response.done':
+        if (event.response?.id!==r.responseId) break;
         r.ended=true;
         if(event.response?.status!=='completed') r.played=true;
         if(event.response?.status==='failed'){finish('AIの返事を受け取れませんでした。もう一度はじめてね。');break;}
         endTurn(r); break;
       case 'output_audio_buffer.stopped':
-      case 'output_audio_buffer.cleared': r.played=true; clearTimeout(r.overlap); endTurn(r); break;
+      case 'output_audio_buffer.cleared':
+        if (event.response_id===r.responseId) {r.played=true; clearTimeout(r.overlap); endTurn(r);}
+        break;
       case 'error':
         if(!['response_cancel_not_active','output_audio_buffer_clearing_failed'].includes(event.error?.code))
           finish('会話の接続に問題がありました。もう一度はじめてね。');
@@ -1138,12 +1187,15 @@ function mountRoom(root, bridge) {
     pc.ontrack=e=>{audio.srcObject=e.streams[0] || new MediaStream([e.track]);audio.play().catch(()=>{
       if(run===r) {el('room-audio').hidden=false;write(status,'「声を聞く」をおしてね。');}
     });};
-    stream.getTracks().forEach(t=>pc.addTrack(t,stream));
+    stream.getAudioTracks().forEach(track=>{
+      track.enabled=false;
+      pc.addTrack(track,stream);
+    });
     const channel=pc.createDataChannel('oai-events'); r.channel=channel;
     channel.onmessage=e=>notice(r,JSON.parse(e.data));
     channel.onclose=()=>{if(run===r) finish('会話の接続が終了しました。');};
     pc.onconnectionstatechange=()=>{if(run===r && pc.connectionState==='failed') finish('接続できませんでした。もう一度はじめてね。');};
-    channel.onopen=()=>{if(run!==r)return;clearTimeout(r.timeout);write(status,'お話中');el('room-form').hidden=false;turn(r);};
+    channel.onopen=()=>{if(run!==r)return;clearTimeout(r.timeout);el('room-talk').hidden=false;el('room-form').hidden=false;turn(r);};
     const offer=await pc.createOffer();
     if(run!==r)return;
     await pc.setLocalDescription(offer);
@@ -1157,7 +1209,7 @@ function mountRoom(root, bridge) {
     el('room-count').disabled=true;
     el('room-names').textContent=cast.map(child=>child.name).join('・');
     const r={cast,topic:el('room-topic').value,live:!!bridge.data.roomAI,
-      id:Date.now()+'-'+Math.random().toString(36).slice(2),timers:new Set(),used:new Set(),echoes:[],deck:[],thoughts:cast.map(()=>[]),streak:0,count:0,who:0,utterance:0,
+      id:Date.now()+'-'+Math.random().toString(36).slice(2),timers:new Set(),used:new Set(),deck:[],thoughts:cast.map(()=>[]),streak:0,count:0,who:0,utterance:0,
       transcriptRows:new Map()};
     run=r;el('room-start').disabled=true;el('room-topic').disabled=true;el('room-stop').hidden=false;
     r.leave=()=>finish('');window.addEventListener('pagehide',r.leave);
@@ -1168,6 +1220,7 @@ function mountRoom(root, bridge) {
       live(r).catch(()=>{if(run===r)finish('マイクの許可と通信状態を確認して、もう一度はじめてね。');});
     }else local(r);
   };
+  el('room-talk').onclick=()=>{if(run && !run.child) startListening(run);};
   el('room-stop').onclick=()=>finish('お話を終わりました。');
   el('room-form').onsubmit=e=>{e.preventDefault();const field=el('room-text'),words=field.value.trim();
     if(run && words){field.value='';textTurn(run,words);}};
