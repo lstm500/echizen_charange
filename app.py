@@ -935,9 +935,10 @@ function mountRoom(root, bridge) {
   const guideButton = el('room-guide');
   const guideLines = ['room-turn-guide','room-start-guide'].map(id=>el(id).textContent);
   const guideClips = new Map();
-  let pendingGuide, guideAudio, guideTimer, guideSequence = 0;
+  let pendingGuide, guideAudio, guideTimer, guideSequence = 0, guideSpeech = 0;
   function question(){write(el('room-question'),roomTopics[el('room-topic').value]);}
   function stopGuide(){
+    ++guideSpeech;
     clearTimeout(guideTimer);
     pendingGuide=null;
     guideAudio?.pause();
@@ -946,10 +947,18 @@ function mountRoom(root, bridge) {
   function deviceGuide(topic){
     const synthesis = window.speechSynthesis;
     if (run || !synthesis) return;
-    const utterance = japaneseUtterance(synthesis,[roomTopics[topic],...guideLines].join(' '));
-    utterance.rate = .93;
+    const speech = ++guideSpeech;
+    const current = ()=>speech===guideSpeech && !run;
+    const lines = [roomTopics[topic],...guideLines];
     synthesis.cancel();
-    synthesis.speak(utterance);
+    const speakLine = index=>{
+      speakDevice(synthesis,lines[index],{rate:.93},current,error=>{
+        if (!error && index+1<lines.length) {
+          guideTimer=setTimeout(()=>speakLine(index+1),260);
+        }
+      });
+    };
+    speakLine(0);
   }
   function playGuideAudio(topic, wav){
     const audio = new Audio('data:audio/wav;base64,'+wav);
@@ -1057,32 +1066,72 @@ function mountRoom(root, bridge) {
     }
     deviceVoice(r,who,words,end);
   }
-  function japaneseUtterance(synthesis, words, speaker = 0) {
-    const spoken = words.replace(/　+/g,' ').replace(/…{2,}/g,'…');
-    const u = new SpeechSynthesisUtterance(spoken);
-    u.lang='ja-JP';
-    const voices=synthesis.getVoices().filter(v=>/^ja(?:[-_]|$)/i.test(v.lang));
-    const natural=voices.filter(v=>/natural|neural|premium|enhanced|高品質|拡張|プレミアム/i.test(v.name));
-    const voice=natural.length ? natural[speaker % natural.length]
-      : voices.find(v=>v.default) ?? voices[0];
-    if (voice) u.voice=voice;
-    return u;
+  const deviceReadings = {
+    何を:'なにを', 何度:'なんど', 何回:'なんかい',
+    一回:'いっかい', 一周:'いっしゅう', 一個:'いっこ', 一本:'いっぽん', 二つ:'ふたつ', 二人:'ふたり',
+  };
+  const deviceReadingPattern = new RegExp(Object.keys(deviceReadings).join('|'),'g');
+  const premiumVoice = /natural|neural|premium|enhanced|高品質|拡張|プレミアム/i;
+  const failedDeviceVoices = new Set();
+  function voiceKey(voice){return voice.voiceURI || voice.name;}
+  function deviceSpeechText(words) {
+    return words
+      .replace(/　+/g,' ')
+      .replace(/([。！？]) +/g,'$1')
+      .replace(/…+。/g,'。').replace(/…{2,}/g,'…')
+      .replace(/話したくなったら(?=「)/g,'話したくなったら、')
+      .replace(deviceReadingPattern,word=>deviceReadings[word]);
+  }
+  function speakDevice(synthesis, words, options, current, end) {
+    const voices = synthesis.getVoices()
+      .filter(voice=>/^ja(?:[-_]|$)/i.test(voice.lang) && !failedDeviceVoices.has(voiceKey(voice)));
+    const quality = voice=>Number(premiumVoice.test(voice.name))*8
+      + Number(voice.localService===true)*2 + Number(/^ja[-_]jp$/i.test(voice.lang)) + Number(!!voice.default)*.5;
+    voices.sort((a,b)=>quality(b)-quality(a));
+    const bestScore = voices.length ? quality(voices[0]) : 0;
+    const preferred = voices.filter(voice=>quality(voice)>=bestScore-.5);
+    const voice = preferred.length ? preferred[(options.speaker ?? 0) % preferred.length] : undefined;
+    const alternate = voices.find(item=>item!==voice && item.localService===true)
+      ?? voices.find(item=>item!==voice);
+    const text = deviceSpeechText(words);
+    function speakWith(selected, canRetry) {
+      if (!current()) return;
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang='ja-JP';
+      utterance.rate=options.rate;
+      utterance.volume=options.volume ?? 1;
+      utterance.pitch=options.pitch ?? 1;
+      if (selected) utterance.voice=selected;
+      utterance.onend=()=>{if(current()) end();};
+      utterance.onerror=event=>{
+        if (!current()) return;
+        if (canRetry && ['network','voice-unavailable','language-unavailable','synthesis-failed','synthesis-unavailable'].includes(event.error)) {
+          failedDeviceVoices.add(voiceKey(selected));
+          speakWith(alternate,false);
+        } else end(event.error);
+      };
+      synthesis.speak(utterance);
+    }
+    speakWith(voice,!!voice);
   }
   function deviceVoice(r, who, words, end) {
     const synthesis = window.speechSynthesis;
     if (!synthesis) {end?.(); return;}
     const seq=++r.utterance;
     const actor=r.cast[who];
-    const u=japaneseUtterance(synthesis,words,actor.voice);
     const delivery=deliveries.find(entry=>entry.pattern.test(words));
-    u.volume=actor.volume;
-    u.rate=.98*(delivery?.rate ?? 1);
-    u.pitch=1+(delivery?.pitch ?? 0)*.5;
+    const current=()=>run===r && r.utterance===seq;
     let done=false;
-    const complete=()=>{if (!done && run===r && r.utterance===seq) {done=true; end?.();}};
-    const watchdog=later(r,()=>{if(!done && r.utterance===seq){synthesis.cancel();complete();}},Math.max(9000,words.length*350));
-    u.onend=u.onerror=()=>{clearTimeout(watchdog);r.timers.delete(watchdog);complete();};
-    synthesis.speak(u);
+    const complete=()=>{
+      clearTimeout(watchdog);
+      r.timers.delete(watchdog);
+      if (!done && current()) {done=true;end?.();}
+    };
+    const watchdog=later(r,()=>{if(!done && current()){synthesis.cancel();complete();}},Math.max(9000,words.length*350));
+    speakDevice(synthesis,words,{
+      speaker:actor.voice, volume:actor.volume,
+      rate:.96*(delivery?.rate ?? 1), pitch:1+(delivery?.pitch ?? 0)*.35,
+    },current,complete);
   }
   function schedule(r) {
     clearNext(r);
