@@ -1,9 +1,12 @@
 """Streamlit app for 大岡越前チャレンジ「赤い電車」."""
 import base64
+import io
 import json
 import logging
 import re
 import os
+from time import monotonic
+import wave
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -87,6 +90,8 @@ ROOM_TOPICS = {
     "tower": "自分の積み木の塔が何度も倒れる。どうする？",
     "role": "やりたかったお店の役、友達もやりたいんだって。どうする？"
 }
+ROOM_TURN_GUIDE = "話したくなったら「自分が話す」を押してね。聞いていてもいいよ。"
+ROOM_START_GUIDE = "自分の考えが決まったら、開始ボタンを押してね。"
 
 
 ROOM_LINES = {
@@ -407,29 +412,77 @@ ROOM_DELIVERY = [
     ("[！!]|出発|やった", "楽しくて声が弾む。叫ばず、語のまとまりを滑らかにつなぐ。", 1.05, 0.05),
 ]
 ROOM_SPEECH_DIRECTION = (
-    "遊びながら隣の子に話す、普段の日本語。助詞は前の言葉につなげ、意味のまとまりごとに話す。"
-    "文の切れ目だけに短く間を置き、最後まで自然な速さで話す。"
-    "声の高低は控えめに。語尾の引き伸ばし、芝居がかった声、朗読調は避ける。"
+    "日本語を母語とする人が、目の前の相手に話す普段の日本語。助詞は前の言葉につなげ、"
+    "自然な日本語の高低アクセントで、意味のまとまりごとに一息で話す。"
+    "句読点で必要なだけ間を置く。単語ごとに区切らず、語尾を機械的に上げ下げしない。"
 )
 
 
-@st.cache_data(max_entries=200, ttl=86400, show_spinner=False)
-def room_clip(words, speaker, _api_key):
-    voices = ("coral", "shimmer", "ash")
+def synthesize_room_speech(words, voice, instructions, api_key):
+    from websockets.exceptions import WebSocketException
+    from websockets.sync.client import connect
+
+    model = "gpt-realtime-2.1-mini"
+    deadline = monotonic() + 12
+    try:
+        with connect(
+            f"wss://api.openai.com/v1/realtime?model={model}",
+            additional_headers={"Authorization": f"Bearer {api_key}"},
+            open_timeout=4,
+            close_timeout=1,
+        ) as connection:
+            connection.send(json.dumps({
+                "type": "session.update",
+                "session": {
+                    "type": "realtime",
+                    "instructions": instructions,
+                    "output_modalities": ["audio"],
+                    "audio": {"output": {"voice": voice, "format": {"type": "audio/pcm", "rate": 24000}}},
+                },
+            }))
+            pcm = bytearray()
+            while (remaining := deadline - monotonic()) > 0:
+                event = json.loads(connection.recv(timeout=remaining))
+                kind = event.get("type")
+                if kind == "session.updated":
+                    connection.send(json.dumps({
+                        "type": "conversation.item.create",
+                        "item": {"type": "message", "role": "user",
+                                 "content": [{"type": "input_text", "text": words}]},
+                    }))
+                    connection.send(json.dumps({"type": "response.create", "response": {"output_modalities": ["audio"]}}))
+                elif kind == "response.output_audio.delta":
+                    pcm.extend(base64.b64decode(event["delta"], validate=True))
+                    if len(pcm) > 24000 * 2 * 30:
+                        raise ValueError("Speech exceeded 30 seconds")
+                elif kind == "response.done":
+                    if event.get("response", {}).get("status") != "completed" or not pcm or len(pcm) % 2:
+                        raise ValueError("Missing audio")
+                    return pcm
+                elif kind == "error":
+                    raise ValueError("Speech generation failed")
+    except WebSocketException as error:
+        raise OSError("Speech connection failed") from error
+    raise TimeoutError("Speech generation timed out")
+
+
+@st.cache_data(max_entries=160, ttl=86400, show_spinner=False)
+def room_clip(words, speaker, guide, _api_key):
+    voices = ("marin", "cedar", "coral")
     styles = ("思いつくと声が弾む。", "小声でも言いたいことは言い切る。", "気楽に短くしゃべる。")
-    feeling = next((item[1] for item in ROOM_DELIVERY if re.search(item[0], words)), "気楽な普段の話し声。")
-    response = requests.post(
-        "https://api.openai.com/v1/audio/speech",
-        headers={"Authorization": "Bearer " + _api_key},
-        json={"model": "gpt-4o-mini-tts", "voice": voices[speaker], "input": words,
-              "instructions": "幼い友達同士のごっこ遊び。自然な日本語のアクセントで、一息の話し言葉。"
-                              + ROOM_SPEECH_DIRECTION + styles[speaker] + feeling,
-              "response_format": "mp3"}, timeout=(3, 12), allow_redirects=False,
-    )
-    response.raise_for_status()
-    if not response.content or not response.headers.get("Content-Type", "").startswith("audio/"):
-        raise ValueError("Missing audio")
-    return base64.b64encode(response.content).decode("ascii")
+    instructions = "受け取った日本語の原文を一字一句そのまま読む。返答、言い換え、前置き、名前の追加はしない。"
+    if guide:
+        instructions += "子どもの隣でやさしく語りかける大人の声。問いの後と、開始の案内の前で一拍置く。"
+    else:
+        feeling = next((item[1] for item in ROOM_DELIVERY if re.search(item[0], words)), "気楽な普段の話し声。")
+        instructions += "遊んでいる友達に話しかける一言。芝居がかった子どもの物まねは避ける。" + styles[speaker] + feeling
+
+    audio = io.BytesIO()
+    pcm = synthesize_room_speech(words, voices[speaker], instructions + ROOM_SPEECH_DIRECTION, _api_key)
+    with wave.open(audio, "wb") as wav:
+        wav.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+        wav.writeframes(pcm)
+    return base64.b64encode(audio.getvalue()).decode("ascii")
 
 
 ROOM_ROLES = {
@@ -526,7 +579,7 @@ def room_answer(event, api_key):
                     "turn_detection": {"type": "server_vad", "threshold": 0.4,
                     "prefix_padding_ms": 400, "silence_duration_ms": 850,
                     "create_response": False, "interrupt_response": True}},
-                  "output": {"voice": "shimmer"}},
+                  "output": {"voice": "marin"}},
     }
     try:
         reply = requests.post("https://api.openai.com/v1/realtime/calls",
@@ -555,7 +608,7 @@ def main():
     api_key = setting("OPENAI_API_KEY")
     room_enabled = bool(api_key and setting("OKA_ROOM_AI_ENABLED").lower() == "true")
 
-    clip_enabled = bool(api_key and setting("OKA_ROOM_TTS_ENABLED").lower() == "true")
+    clip_enabled = bool(api_key and setting("OKA_ROOM_TTS_ENABLED").lower() in {"", "true"})
 
     def on_room_clip():
         request = (st.session_state.get(GAME_KEY) or {}).get("room_clip")
@@ -564,12 +617,18 @@ def main():
         words, speaker, ident = (request.get(k) for k in ("words", "speaker", "id"))
         if not isinstance(ident, str) or len(ident) > 120 or type(speaker) is not int or not 0 <= speaker < 3:
             return
-        if not isinstance(words, str) or words not in ROOM_CLIP_LINES:
+        guide = request.get("guide") is True
+        if guide:
+            topic = request.get("topic")
+            if not isinstance(topic, str) or topic not in ROOM_TOPICS:
+                return
+            words = "\n".join((ROOM_TOPICS[topic], ROOM_TURN_GUIDE, ROOM_START_GUIDE))
+        elif not isinstance(words, str) or words not in ROOM_CLIP_LINES:
             return
         result = {"id": ident}
         try:
-            result["mp3"] = room_clip(words, speaker, api_key)
-        except (requests.RequestException, ValueError):
+            result["wav"] = room_clip(words, speaker, guide, api_key)
+        except (ImportError, OSError, ValueError, KeyError):
             LOGGER.warning("Room speech unavailable")
         st.session_state["oka_room_clip"] = result
 
@@ -617,8 +676,8 @@ GAME_HTML = r'''<div class="oka-game" lang="ja">
 <label for="room-count">友達の人数</label> <select id="room-count"><option value="1">1人</option><option value="2">2人</option><option value="3" selected>3人</option><option value="4">4人</option><option value="5">5人</option><option value="6">6人</option><option value="7">7人</option><option value="8">8人</option><option value="9">9人</option><option value="10">10人</option><option value="11">11人</option><option value="12">12人</option><option value="13">13人</option><option value="14">14人</option><option value="15">15人</option><option value="16">16人</option><option value="17">17人</option><option value="18">18人</option><option value="19">19人</option><option value="20">20人</option><option value="21">21人</option><option value="22">22人</option><option value="23">23人</option><option value="24">24人</option><option value="25">25人</option><option value="26">26人</option><option value="27">27人</option><option value="28">28人</option><option value="29">29人</option><option value="30">30人</option></select> ＋ 自分<p id="room-names"></p>
 <label for="room-topic">話題を選ぶ</label>
 <select id="room-topic"><option value="train">電車（でんしゃ）</option><option value="box">箱（はこ）</option><option value="walk">散歩（さんぽ）</option><option value="crayons">クレヨン</option><option value="join">遊びの輪（あそびのわ）</option><option value="tower">積み木（つみき）</option><option value="role">お店の役（おみせのやく）</option></select><p id="room-question"></p>
-<p id="room-turn-guide">話したくなったら「自分が話す」を押してね。聞いていてもいいよ。</p>
-<p id="room-start-guide">自分の考えが決まったら、開始ボタンを押してね。</p>
+<p id="room-turn-guide">__ROOM_TURN_GUIDE__</p>
+<p id="room-start-guide">__ROOM_START_GUIDE__</p>
 <p id="room-kind"></p><div class="controls"><button class="primary" id="room-start" type="button">開始</button><button id="room-guide" type="button">案内を聞く</button><button class="primary" id="room-talk" type="button" hidden>自分が話す</button><button id="room-stop" hidden>終わる</button><button id="room-audio" hidden>声を聞く</button></div>
 <p id="room-status" role="status"></p><div id="room-log" role="log"></div>
 <form id="room-form" hidden><label for="room-text">文字で話す</label><div class="controls"><input id="room-text" maxlength="300"><button>伝える</button></div></form>
@@ -729,7 +788,7 @@ GAME_HTML = r'''<div class="oka-game" lang="ja">
 </section>
 </div></main>
 </div>
-'''
+'''.replace("__ROOM_TURN_GUIDE__", ROOM_TURN_GUIDE).replace("__ROOM_START_GUIDE__", ROOM_START_GUIDE)
 
 GAME_CSS = r'''
 #room{padding:clamp(14px,4vw,28px)}#room-topic,#room-text{font:inherit;max-width:100%;min-height:44px}#room-log{max-height:36vh;overflow:auto}#room-log p{margin:.4em 0}#room-kind{font-size:.85em}nav button[aria-pressed=true]{background:#1d4640;color:white}
@@ -875,17 +934,58 @@ function mountRoom(root, bridge) {
   let run = null;
   const guideButton = el('room-guide');
   const guideLines = ['room-turn-guide','room-start-guide'].map(id=>el(id).textContent);
+  const guideClips = new Map();
+  let pendingGuide, guideAudio, guideTimer, guideSequence = 0;
   function question(){write(el('room-question'),roomTopics[el('room-topic').value]);}
-  function playGuide(){
+  function stopGuide(){
+    clearTimeout(guideTimer);
+    pendingGuide=null;
+    guideAudio?.pause();
+    guideAudio=null;
+  }
+  function deviceGuide(topic){
     const synthesis = window.speechSynthesis;
     if (run || !synthesis) return;
-    const topic = roomTopics[el('room-topic').value];
-    const utterance = japaneseUtterance(synthesis,[topic,...guideLines].join(' '));
+    const utterance = japaneseUtterance(synthesis,[roomTopics[topic],...guideLines].join(' '));
     utterance.rate = .93;
     synthesis.cancel();
     synthesis.speak(utterance);
   }
-  guideButton.hidden=!window.speechSynthesis;
+  function playGuideAudio(topic, wav){
+    const audio = new Audio('data:audio/wav;base64,'+wav);
+    guideAudio=audio;
+    const fallback=()=>{
+      if (guideAudio!==audio) return;
+      guideAudio=null;
+      audio.pause();
+      deviceGuide(topic);
+    };
+    audio.onerror=fallback;
+    audio.play().catch(fallback);
+  }
+  function playGuide(){
+    if (run) return;
+    const topic = el('room-topic').value;
+    if (pendingGuide?.topic===topic) return;
+    stopGuide();
+    window.speechSynthesis?.cancel();
+    if (!bridge.data.roomTTS) {deviceGuide(topic);return;}
+    if (guideClips.has(topic)) {playGuideAudio(topic,guideClips.get(topic));return;}
+    const id='guide-'+Date.now()+'-'+(++guideSequence);
+    pendingGuide={id,topic};
+    guideTimer=setTimeout(()=>receiveGuide({id}),14000);
+    bridge.send('room_clip',{id,topic,guide:true,speaker:0});
+  }
+  function receiveGuide(clip){
+    if (!pendingGuide || clip?.id!==pendingGuide.id) return;
+    const {topic}=pendingGuide;
+    stopGuide();
+    if (clip.wav) {
+      guideClips.set(topic,clip.wav);
+      playGuideAudio(topic,clip.wav);
+    } else deviceGuide(topic);
+  }
+  guideButton.hidden=!(window.speechSynthesis || bridge.data.roomTTS);
   guideButton.onclick=playGuide;
   el('room-topic').onchange=()=>{question();playGuide();};
   question();
@@ -916,6 +1016,7 @@ function mountRoom(root, bridge) {
     if (!note.parentNode) opinions.append(note);
   }
   function finish(message) {
+    stopGuide();
     const r = run;
     run = null;
     if (r) {
@@ -931,7 +1032,7 @@ function mountRoom(root, bridge) {
     }
     el('room-audio').hidden=true; el('room-start').disabled=false; el('room-stop').hidden=true;
     el('room-talk').hidden=true; el('room-talk').disabled=false;
-    guideButton.hidden=!window.speechSynthesis;
+    guideButton.hidden=!(window.speechSynthesis || bridge.data.roomTTS);
     el('room-count').disabled=false;el('room-topic').disabled=false; el('room-form').hidden=true;
     write(status,message);
   }
@@ -942,8 +1043,8 @@ function mountRoom(root, bridge) {
       const play=result=>{
         if(run!==r || r.clipId!==id)return;
         r.clipId=null;
-        if(!result?.mp3){deviceVoice(r,who,words,end);return;}
-        const a=new Audio('data:audio/mpeg;base64,'+result.mp3);r.clipAudio=a;
+        if(!result?.wav){deviceVoice(r,who,words,end);return;}
+        const a=new Audio('data:audio/wav;base64,'+result.wav);r.clipAudio=a;
         a.volume=r.cast[who].volume;
         a.onended=()=>{if(run===r && r.clipAudio===a)end?.();};
         const fallback=()=>{if(run===r && r.clipAudio===a){r.clipAudio=null;deviceVoice(r,who,words,end);}};
@@ -1250,7 +1351,8 @@ function mountRoom(root, bridge) {
   el('room-form').onsubmit=e=>{e.preventDefault();const field=el('room-text'),words=field.value.trim();
     if(run && words){field.value='';textTurn(run,words);}};
   return {playGuide,stop:()=>{finish('');el('room-audio').hidden=true;},update(data){
-    write(el('room-kind'),data.roomAI?'AI音声会話（OpenAIにマイク音声を送ります）':data.roomTTS?'お試し会話（AIの合成音声）':'お試し会話（端末の声）');
+    write(el('room-kind'),data.roomAI?'AI音声会話（OpenAIにマイク音声を送ります）':data.roomTTS?'AIの合成音声（利用できないときは端末の声）':'お試し会話（端末の声）');
+    receiveGuide(data.clip);
     const r=run,answer=data.roomAnswer;
     if(r?.clipId && data.clip?.id===r.clipId)r.playClip(data.clip);
     if(!r || !answer || answer.id!==r.id || r.applied)return;
