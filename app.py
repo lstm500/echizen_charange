@@ -516,8 +516,7 @@ GAME_HTML = r'''<div class="oka-game" lang="ja">
 <h2>みんなでお話</h2>
 <div class="room-layout"><div class="room-conversation">
 <label for="room-count">話す人の人数</label> <select id="room-count"><option value="1">1人</option><option value="2">2人</option><option value="3" selected>3人</option></select> ＋ 自分<p id="room-names"></p>
-<label for="room-topic">話題を選ぶ</label>
-<select id="room-topic"></select><p id="room-question"></p><details id="news-source" hidden><summary>保護者向け・記事の出典</summary><a id="news-link" target="_blank" rel="noopener noreferrer"></a></details>
+<fieldset id="room-topic"><legend>ニュースをえらぶ</legend><div id="news-options"></div></fieldset><p id="room-question"></p><details id="news-source" hidden><summary>保護者向け・記事の出典</summary><a id="news-link" target="_blank" rel="noopener noreferrer"></a></details>
 <p id="room-turn-guide">__ROOM_TURN_GUIDE__</p>
 
 <details id="free-read"><summary>好きな文章を読み上げる</summary><label for="free-text">読み上げる文章（Googleに送信）</label><textarea id="free-text" maxlength="600" rows="2"></textarea><button type="button" id="read-free">読み上げる</button><span id="free-status" role="status"></span></details>
@@ -639,6 +638,11 @@ GAME_CSS = r'''
 .room-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:start;gap:16px;margin-top:10px}
 .room-conversation{min-width:0}
 .room-notes{border:1px solid var(--line);border-radius:10px;background:var(--paper);padding:12px 16px;overflow-wrap:anywhere}
+#room-topic{border:0;padding:0;margin:12px 0;min-width:0;width:100%}
+#room-topic legend{font-weight:700}
+#news-options>div{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 0;border-bottom:1px solid #dce6e3}
+#news-options strong{flex:1 1 100%;line-height:1.8}
+#news-options button[aria-pressed=true]{background:#17675e;color:white}
 .room-notes ol{margin:8px 0 0;padding-inline-start:1.45em}
 .room-notes ol:empty{display:none}
 .room-notes li+li{margin-top:6px}
@@ -772,16 +776,34 @@ function mountRoom(root, bridge, sound) {
     }catch{el('history-status').textContent='記録を読み出せませんでした。';}
   };
   const entries=Object.entries(news || {});
-  for(const [id,card] of entries.slice().reverse()){
+  const picker=el('room-topic'), options=el('news-options');
+  picker.value='';picker.disabled=!entries.length;
+  if(!entries.length)options.textContent='いま選べるニュースはありません';
+  const choices=new Map();
+  for(const [id,card] of entries){
     roomTopics[id]=card.fact+' '+card.question;
     answers[id]=card.answers;
-    const option=document.createElement('option');
-    option.value=id;option.textContent='ニュース｜'+(card.label || card.title);
-    el('room-topic').prepend(option);
+    const row=document.createElement('div'),title=document.createElement('strong');
+    title.append(newsText(card,card.title));
+    const preview=document.createElement('button'),choose=document.createElement('button');
+    preview.type=choose.type='button';
+    preview.textContent='タイトルを聞く';choose.textContent='このニュースを選ぶ';
+    preview.setAttribute('aria-label',card.title+'のタイトルを聞く');
+    choose.setAttribute('aria-label',card.title+'を選ぶ');
+    choose.setAttribute('aria-pressed','false');choices.set(id,choose);
+    preview.onclick=()=>{
+      if(run)return;
+      const start=performance.now();
+      sound.readText(card.title,()=>!run,undefined,result=>measure('タイトルを聞く',start,result));
+    };
+    choose.onclick=()=>{
+      if(run)return;
+      picker.value=id;
+      for(const [key,button] of choices)button.setAttribute('aria-pressed',String(key===id));
+      picker.onchange();
+    };
+    row.append(title,preview,choose);options.append(row);
   }
-  const placeholder=document.createElement('option');
-  placeholder.value='';placeholder.textContent=entries.length?'ニュースを選んでね':'いま選べるニュースはありません';placeholder.disabled=true;
-  el('room-topic').prepend(placeholder);el('room-topic').value='';el('room-topic').disabled=!entries.length;
   function newsText(card,text){
     const f=document.createDocumentFragment();
     for(const [word,reading] of card.ruby[text]){
