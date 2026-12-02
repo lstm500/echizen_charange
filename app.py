@@ -359,7 +359,7 @@ def main():
     if cards is None:
         cards=daily_news(day,api_key) or ([snapshot["card"]] if snapshot.get("day")==day.isoformat() and snapshot.get("card") else [])
     news={}
-    topics=dict(ROOM_TOPICS)
+    topics={}
     for i, card in enumerate(cards):
         key=f"news{i}"
         topics[key]=card["fact"]+" "+card["question"]
@@ -450,7 +450,7 @@ GAME_HTML = r'''<div class="oka-game" lang="ja">
 <div class="room-layout"><div class="room-conversation">
 <label for="room-count">話す人の人数</label> <select id="room-count"><option value="1">1人</option><option value="2">2人</option><option value="3" selected>3人</option></select> ＋ 自分<p id="room-names"></p>
 <label for="room-topic">話題を選ぶ</label>
-<select id="room-topic"><option value="train">電車（でんしゃ）</option><option value="box">箱（はこ）</option><option value="walk">散歩（さんぽ）</option><option value="crayons">クレヨン</option><option value="join">遊びの輪（あそびのわ）</option><option value="tower">積み木（つみき）</option><option value="role">お店の役（おみせのやく）</option></select><p id="room-question"></p><details id="news-source" hidden><summary>保護者向け・記事の出典</summary><a id="news-link" target="_blank" rel="noopener noreferrer"></a></details>
+<select id="room-topic"></select><p id="room-question"></p><details id="news-source" hidden><summary>保護者向け・記事の出典</summary><a id="news-link" target="_blank" rel="noopener noreferrer"></a></details>
 <p id="room-turn-guide">__ROOM_TURN_GUIDE__</p>
 <p id="room-start-guide">__ROOM_START_GUIDE__</p>
 <details id="free-read"><summary>好きな文章を読み上げる</summary><label for="free-text">読み上げる文章（Googleに送信）</label><textarea id="free-text" maxlength="600" rows="2"></textarea><button type="button" id="read-free">読み上げる</button><span id="free-status" role="status"></span></details>
@@ -458,10 +458,11 @@ GAME_HTML = r'''<div class="oka-game" lang="ja">
 <p id="room-status" role="status"></p><div id="room-log" role="log"></div>
 <form id="room-form" hidden><label for="room-text">文字で話す</label><div class="controls"><input id="room-text" maxlength="300"><button>伝える</button></div></form>
 </div>
-<aside class="room-notes" aria-labelledby="room-notes-title">
+<div><aside class="room-notes" aria-labelledby="room-notes-title">
 <h3 id="room-notes-title">自分の意見</h3>
 <ol id="room-opinions"></ol>
-</aside></div>
+</aside><figure id="news-art" hidden style="margin:12px 0"><img id="news-picture" style="width:100%;height:auto;border-radius:12px" alt=""><figcaption>ニュースのイメージ（AIによる挿絵）</figcaption></figure></div></div>
+<details><summary>保護者向け・動作ログ</summary><button type="button" id="download-log">ログを保存（JSON）</button></details>
 </section><div id="case-screen" hidden>
 <section class="case" aria-labelledby="case-title">
   <div><small>第1話</small><h1 id="case-title">赤い電車は、どっちが先？</h1><p>赤い電車のおもちゃが一つ。はるも、そうたも「ぼくが先に使いたい」と言っています。二人に話を聞いて、どうするか決めてください。</p></div>
@@ -656,9 +657,21 @@ function mountRoom(root, bridge, sound) {
   const log = el('room-log'), status = el('room-status'), opinions = el('room-opinions');
   const names = ''' + json.dumps(ROOM_NAMES,ensure_ascii=False) + r''';
   function makeCast(size){return names.slice(0,size).map((name,i)=>({name,voice:i%3,volume:.95,last:''}));}
-  const roomTopics=''' + json.dumps(ROOM_TOPICS,ensure_ascii=False) + r''';
-  const answers={...bridge.data.adultAnswers};
+  const roomTopics={};
+  const answers={};
   const news=bridge.data.news;
+  const logKey='oka-news-performance-v1';
+  function saved(){try{return JSON.parse(localStorage.getItem(logKey)||'[]');}catch{return [];}}
+  function measure(action,start,result='完了',play=run?.id || null){
+    const rows=saved();
+    rows.push({at:new Date().toISOString(),action,ms:Math.round(performance.now()-start),result,play});
+    try{localStorage.setItem(logKey,JSON.stringify(rows.slice(-1500)));}catch{}
+  }
+  el('download-log').onclick=()=>{
+    const url=URL.createObjectURL(new Blob([JSON.stringify(saved(),null,2)],{type:'application/json'}));
+    const link=document.createElement('a');link.href=url;link.download='news-performance.json';link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
   const entries=Object.entries(news || {});
   for(const [id,card] of entries.slice().reverse()){
     roomTopics[id]=card.fact+' '+card.question;
@@ -668,8 +681,8 @@ function mountRoom(root, bridge, sound) {
     el('room-topic').prepend(option);
   }
   const placeholder=document.createElement('option');
-  placeholder.value='';placeholder.textContent='話題を選んでね';placeholder.disabled=true;
-  el('room-topic').prepend(placeholder);el('room-topic').value='';
+  placeholder.value='';placeholder.textContent=entries.length?'ニュースを選んでね':'いま選べるニュースはありません';placeholder.disabled=true;
+  el('room-topic').prepend(placeholder);el('room-topic').value='';el('room-topic').disabled=!entries.length;
   function newsText(card,text){
     const f=document.createDocumentFragment();
     for(const [word,reading] of card.ruby[text]){
@@ -712,6 +725,10 @@ function mountRoom(root, bridge, sound) {
     const id=el('room-topic').value,card=news?.[id];
     el('room-start').disabled=!id;guideButton.disabled=!id;
     el('room-question').hidden=!id;
+    const art=el('news-art'),pic=el('news-picture');
+    art.hidden=!card?.picture;
+    if(card?.picture){pic.src='data:image/webp;base64,'+card.picture;pic.alt=card.fact;}
+    else pic.removeAttribute('src');
     el('news-source').hidden=!card;
     if(!id) return;
     if(card){
@@ -755,14 +772,15 @@ function mountRoom(root, bridge, sound) {
     audio.onerror=fallback;
     audio.play().catch(fallback);
   }
-  function playGuide(){
+  function playGuide(action='案内を聞く'){
+    const started=performance.now();
     if (run || !el('room-topic').value) return;
     sound.stopRead();
     const topic = el('room-topic').value;
     if (pendingGuide?.topic===topic) return;
     stopGuide();
     window.speechSynthesis?.cancel();
-    if(news?.[topic]){sound.readText([roomTopics[topic],...guideLines].join(' '),()=>!run && el('room-topic').value===topic);return;}
+    if(news?.[topic]){sound.readText([roomTopics[topic],...guideLines].join(' '),()=>!run && el('room-topic').value===topic,undefined,result=>measure(action,started,result));return;}
     if (!bridge.data.roomTTS) {deviceGuide(topic);return;}
     if (guideClips.has(topic)) {playGuideAudio(topic,guideClips.get(topic));return;}
     const id='guide-'+Date.now()+'-'+(++guideSequence);
@@ -780,8 +798,8 @@ function mountRoom(root, bridge, sound) {
     } else deviceGuide(topic);
   }
   guideButton.hidden=false;
-  guideButton.onclick=playGuide;
-  el('room-topic').onchange=()=>{question();playGuide();};
+  guideButton.onclick=()=>playGuide();
+  el('room-topic').onchange=()=>{question();playGuide("ニュースを選ぶ");};
   question();
   for(const sel of ['#mode-room','#room h2','#room-notes-title','#room label','#room button','#room-turn-guide','#room-start-guide']){
     root.querySelectorAll(sel).forEach(node=>write(node,plain(node)));
@@ -816,6 +834,10 @@ function mountRoom(root, bridge, sound) {
     const r = run;
     run = null;
     if (r) {
+      const result=message==='お話を終わりました。'?'完了':message?'エラー':'中断';
+      if(!r.ready) measure('開始から会話準備',r.started,result,r.id);
+      if(r.micStarted!=null) measure('音声入力',r.micStarted,'中断',r.id);
+      measure('プレイ時間',r.started,result,r.id);
       for (const {note} of r.transcriptRows.values()) note.remove();
       for (const id of r.timers) clearTimeout(id);
       r.rec?.abort(); r.pc?.close();
@@ -829,7 +851,7 @@ function mountRoom(root, bridge, sound) {
     el('free-read').hidden=false;el('room-audio').hidden=true; el('room-start').disabled=!el('room-topic').value; el('room-stop').hidden=true;
     el('room-talk').hidden=true; el('room-talk').disabled=false;
     guideButton.hidden=false;
-    el('room-count').disabled=false;el('room-topic').disabled=false; el('room-form').hidden=true;
+    el('room-count').disabled=false;el('room-topic').disabled=!entries.length; el('room-form').hidden=true;
     write(status,message);
   }
   function say(r, who, words, end) {
@@ -939,12 +961,15 @@ function mountRoom(root, bridge, sound) {
     r.child=false;
     el('room-talk').disabled=false;
   }
+  function micDone(r,result){if(r.micStarted!=null){measure("音声入力",r.micStarted,result,r.id);r.micStarted=null;}}
   function stopListening(r,message) {
+    micDone(r,"未認識");
     closeMic(r,true);
     write(status,message);
     schedule(r);
   }
   function startListening(r) {
+    r.micStarted=performance.now();
     clearNext(r);
     clearTimeout(r.overlap);
     r.child=true;
@@ -989,6 +1014,7 @@ function mountRoom(root, bridge, sound) {
     if (r.child) closeMic(r,true);
     clearNext(r); line('自分',words,fromVoice);
     addOpinion(words,fromVoice);
+    if(fromVoice) micDone(r,"完了");
     stopFriendVoice(r);
     if (r.live) {
       send(r,{type:'conversation.item.create',item:{type:'message',role:'user',
@@ -998,7 +1024,9 @@ function mountRoom(root, bridge, sound) {
       turn(r,true);
     }
   }
+  function ready(r){r.ready=true;measure("開始から会話準備",r.started,"完了",r.id);}
   function local(r) {
+    ready(r);
     r.Recognition=window.SpeechRecognition || window.webkitSpeechRecognition;
     el('room-talk').hidden=!r.Recognition;
     el('room-form').hidden=false;
@@ -1030,11 +1058,12 @@ function mountRoom(root, bridge, sound) {
         if (words) {
           row.classList.add('voice-input');
           write(row,'自分　'+words);
-          addOpinion(words,true,note);
-        } else note.remove();
+          addOpinion(words,true,note);micDone(r,"完了");
+        } else {note.remove();micDone(r,"未認識");}
         break;
       }
       case 'conversation.item.input_audio_transcription.failed':
+        micDone(r,'未認識');
         r.transcriptRows.get(event.item_id)?.note.remove();
         r.transcriptRows.delete(event.item_id); break;
       case 'response.created':
@@ -1075,7 +1104,7 @@ function mountRoom(root, bridge, sound) {
     channel.onmessage=e=>notice(r,JSON.parse(e.data));
     channel.onclose=()=>{if(run===r) finish('会話の接続が終了しました。');};
     pc.onconnectionstatechange=()=>{if(run===r && pc.connectionState==='failed') finish('接続できませんでした。もう一度はじめてね。');};
-    channel.onopen=()=>{if(run!==r)return;clearTimeout(r.timeout);el('room-talk').hidden=false;el('room-form').hidden=false;turn(r);};
+    channel.onopen=()=>{if(run!==r)return;clearTimeout(r.timeout);ready(r);el('room-talk').hidden=false;el('room-form').hidden=false;turn(r);};
     const offer=await pc.createOffer();
     if(run!==r)return;
     await pc.setLocalDescription(offer);
@@ -1084,6 +1113,7 @@ function mountRoom(root, bridge, sound) {
   el('room-audio').onclick=()=>{run?.audio?.play().then(()=>{el('room-audio').hidden=true;}).catch(()=>{});};
   el('room-start').onclick=()=>{
     if(!el('room-topic').value) return;
+    const started=performance.now();
     sound.stopRead();el('free-read').hidden=true;
     window.speechSynthesis?.cancel();
     finish('準備しています…');log.replaceChildren();
@@ -1091,7 +1121,7 @@ function mountRoom(root, bridge, sound) {
     const cast=makeCast(Number(el('room-count').value));
     el('room-count').disabled=true;
     el('room-names').textContent=cast.map(child=>child.name).join('・');
-    const r={cast,topic:el('room-topic').value,live:!!bridge.data.roomAI,
+    const r={started,cast,topic:el('room-topic').value,live:!!bridge.data.roomAI,
       id:Date.now()+'-'+Math.random().toString(36).slice(2),timers:new Set(),count:0,who:0,utterance:0,
       transcriptRows:new Map()};
     run=r;el('free-read').hidden=true;el('room-start').disabled=true;el('room-topic').disabled=true;el('room-stop').hidden=false;
@@ -1105,10 +1135,10 @@ function mountRoom(root, bridge, sound) {
     }else local(r);
   };
   el('room-talk').onclick=()=>{if(run && !run.child) startListening(run);};
-  el('room-stop').onclick=()=>finish('お話を終わりました。');
+  el('room-stop').onclick=()=>{const t=performance.now(),id=run?.id;finish('お話を終わりました。');measure('終わる',t,'完了',id);};
   el('room-form').onsubmit=e=>{e.preventDefault();const field=el('room-text'),words=field.value.trim();
-    if(run && words){field.value='';textTurn(run,words);}};
-  return {playGuide,stop:()=>{finish('');el('room-audio').hidden=true;},update(data){
+    if(run && words){const t=performance.now();field.value='';textTurn(run,words);measure('文字の送信・表示',t);}};
+  return {measure,playGuide,stop:()=>{finish('');el('room-audio').hidden=true;},update(data){
     write(el('room-kind'),data.roomAI?'AI音声会話（OpenAIにマイク音声を送ります）':data.roomTTS?'AIの合成音声（利用できないときは収録音声）':'お試し会話（収録した日本語の合成音声）');
     receiveGuide(data.clip);
     const r=run,answer=data.roomAnswer;
@@ -1883,16 +1913,18 @@ function apply(audio,gain=1){
 function audio(src,gain=1){const element=new Audio(src);apply(element,gain);return element;}
 function adjust(){if(media)apply(media,mediaGain);$('volume-value').textContent=Math.round(volume()*100)+'%';}
 $('volume').oninput=adjust;$('speed').onchange=adjust;
-function stopRead(){readingId=null;readingAudio?.pause();readingAudio=null;$('free-status').textContent='';}
-function readText(text,current=()=>true,end){
+let readMetric;
+function settleRead(status){const callback=readMetric;readMetric=null;callback?.(status);}
+function stopRead(){settleRead('中断');readingId=null;readingAudio?.pause();readingAudio=null;$('free-status').textContent='';}
+function readText(text,current=()=>true,end,metric){
   stopRead();if(!text.trim())return;
-  readCurrent=current;readEnd=end;
+  readCurrent=current;readEnd=end;readMetric=metric;
   readingId=Date.now()+'-'+(++sequence);
   $('free-status').textContent='音声を準備中…';
   bridge.send('read_text',{id:readingId,text});
 }
 const room = mountRoom(gameRoot,bridge,{audio,apply,rate,stopRead,readText});
-$('read-free').onclick=()=>{room.stop();readText($('free-text').value);};
+$('read-free').onclick=()=>{room.stop();const t=performance.now();readText($('free-text').value,()=>true,undefined,result=>room.measure('好きな文章の読み上げ',t,result));};
 function changeMode(inRoom) {
   if (inRoom === !$('room').hidden) return;
   stopListening();stopRead();
@@ -1916,13 +1948,14 @@ return data=>{
   updateSaveStatus(data);room.update(data);
   if(readingId && data.reading?.id===readingId){
     readingId=null;
-    if(!readCurrent())return;
+    if(!readCurrent()){settleRead('中断');return;}
     const done=readEnd;
-    if(!data.reading.mp3){done?.();$('free-status').textContent='読み上げを再度お試しください。';return;}
+    if(!data.reading.mp3){settleRead("エラー");done?.();$('free-status').textContent='読み上げを再度お試しください。';return;}
     const player=audio('data:audio/mpeg;base64,'+data.reading.mp3);readingAudio=player;
     $('free-status').textContent='';
-    player.onended=()=>{if(readingAudio===player)done?.();};
-    player.play().catch(()=>{if(readingAudio===player){done?.();$('free-status').textContent='もう一度読み上げを押してね。';}});
+    player.onended=()=>{if(readingAudio===player){settleRead("完了");done?.();}};
+    player.onerror=()=>{if(readingAudio===player)settleRead("エラー");};
+    player.play().catch(()=>{if(readingAudio===player){settleRead("エラー");done?.();$('free-status').textContent='もう一度読み上げを押してね。';}});
   }
 };
 }
@@ -1942,10 +1975,44 @@ export default function ({parentElement,data,setTriggerValue}) {
 '''
 
 
+def illustrate_news(cards, previous, api_key):
+    cached = {(c.get("url"), c.get("fact")): c for c in previous if c.get("picture")}
+    for card in cards:
+        old = cached.get((card["url"], card["fact"]))
+        if old:
+            card["picture"] = old["picture"]
+            continue
+        if not api_key:
+            continue
+        started = monotonic()
+        try:
+            response = requests.post("https://api.openai.com/v1/images/generations",
+                headers={"Authorization": "Bearer " + api_key},
+                json={"model": "gpt-image-2", "size": "1024x1024", "quality": "low",
+                      "output_format": "webp", "output_compression": 65,
+                      "prompt": "6歳向けのニュース解説の挿絵。以下の事実に沿い、誰が何をしているかが一目でわかる一場面を描く。文字、ロゴ、想像による追加の事件、刺激の強い描写は不要。記事の事実：" + card["fact"]},
+                timeout=(5, 150))
+            response.raise_for_status()
+            picture = response.json()["data"][0]["b64_json"]
+            raw = base64.b64decode(picture, validate=True)
+            if raw[:4] != b"RIFF" or raw[8:12] != b"WEBP":
+                raise ValueError("Invalid WebP")
+            card["picture"] = picture
+            print(f"News illustration completed in {monotonic()-started:.1f}s")
+        except (requests.RequestException, ValueError, TypeError, KeyError, IndexError) as error:
+            print(f"News illustration unavailable ({type(error).__name__})")
+
+
 if __name__ == "__main__":
     if "--collect-news" in sys.argv:
         day=datetime.now(JST).date()
         card=collect_news(day,os.getenv("OPENAI_API_KEY",""))
-        Path(__file__).with_name("daily-news.json").write_text(json.dumps({"day":day.isoformat(),"cards":card},ensure_ascii=False),encoding="utf-8")
+        destination=Path(__file__).with_name("daily-news.json")
+        try:
+            previous=json.loads(destination.read_text(encoding="utf-8")).get("cards", [])
+        except (OSError, ValueError):
+            previous=[]
+        illustrate_news(card, previous, os.getenv("OPENAI_API_KEY",""))
+        destination.write_text(json.dumps({"day":day.isoformat(),"cards":card},ensure_ascii=False),encoding="utf-8")
     else:
         main()
