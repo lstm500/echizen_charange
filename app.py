@@ -397,6 +397,15 @@ def main():
         key=f"news{i}"
         topics[key]=card["fact"]+" "+card["question"]
         news[key]={**card, "ruby":{t:news_readings(t) for t in (topics[key],card["title"],*card["answers"])}}
+    gallery_pending=False
+    for card in news.values():
+        if card.get("picture"):
+            continue
+        result=picture_status(card,api_key)
+        if result.get("picture"):
+            card["picture"]=result["picture"]
+        gallery_pending |= result["status"]=="pending"
+
     room_enabled = bool(api_key and setting("OKA_ROOM_AI_ENABLED").lower() == "true")
 
     clip_enabled = bool(api_key and setting("OKA_ROOM_TTS_ENABLED").lower() == "true")
@@ -442,7 +451,8 @@ def main():
             return
         result = {"id": ident}
         try:
-            result["mp3"] = japanese_mp3(text)
+            parts=re.split(r"[\s　]+", text.strip())
+            result["parts"] = [japanese_mp3(part) for part in parts if part]
         except (requests.RequestException, ValueError):
             pass
         st.session_state["oka_read_text"] = result
@@ -492,10 +502,11 @@ def main():
     )
     game(
         key=GAME_KEY,
-        data={"news": news, "memoryAI":bool(api_key), "replyResult":st.session_state.get("oka_news_reply"), "pictureResult":st.session_state.get("oka_picture"), "adultAnswers": ADULT_ANSWERS, "reading": st.session_state.get("oka_read_text"), "saveEnabled": config is not None, "result": st.session_state.get(SAVE_KEY),
+        data={"news": news, "galleryPending":gallery_pending, "memoryAI":bool(api_key), "replyResult":st.session_state.get("oka_news_reply"), "pictureResult":st.session_state.get("oka_picture"), "adultAnswers": ADULT_ANSWERS, "reading": st.session_state.get("oka_read_text"), "saveEnabled": config is not None, "result": st.session_state.get(SAVE_KEY),
               "roomTTS": clip_enabled, "clip": st.session_state.get("oka_room_clip"),
               "roomAI": room_enabled, "roomAnswer": st.session_state.get("oka_room_answer")},
         on_news_reply_change=on_news_reply,
+        on_gallery_poll_change=lambda: None,
         on_picture_request_change=on_picture,
         on_read_text_change=on_read_text,
         on_room_clip_change=on_room_clip,
@@ -646,6 +657,9 @@ GAME_CSS = r'''
 #news-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:10px;margin:14px 0}
 #news-options button{position:relative;text-align:start;line-height:2;padding:16px 16px 16px 54px;border:1px solid #c6dad5;border-radius:14px;background:#f5faf8;font-weight:650}
 #news-options button::before{content:'▶';position:absolute;left:14px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#d8ede6;color:#15554d}
+#news-options button:has(img:not([hidden])){padding:10px 12px 12px;text-align:start}
+#news-options button:has(img:not([hidden]))::before{top:16px;left:16px;transform:none}
+#news-options img{display:block;width:100%;aspect-ratio:15/11;object-fit:contain;border-radius:9px;margin-bottom:6px;background:#edf4f1}
 #news-options button[aria-pressed=true]{outline:2px solid #17675e;background:#e3f3ed}
 #confirm-news{width:100%;min-height:46px}#change-news{display:block;margin-bottom:12px}#change-news[hidden],#room [hidden]{display:none!important}
 .room-notes ol{margin:8px 0 0;padding-inline-start:1.45em}
@@ -784,14 +798,19 @@ function mountRoom(root, bridge, sound) {
   const picker=el('room-topic'), options=el('news-options');
   picker.value='';picker.disabled=!entries.length;
   if(!entries.length)options.textContent='いま選べるニュースはありません';
-  const choices=new Map();
+  const choices=new Map(),thumbs=new Map();
+  let galleryTimer;
   for(const [id,card] of entries){
     roomTopics[id]=card.fact+' '+card.question;
     answers[id]=card.answers;
     const preview=document.createElement('button');
     preview.type='button';preview.setAttribute('aria-pressed','false');
     preview.setAttribute('aria-label',card.title+'のタイトルを聞く');
-    preview.append(newsText(card,card.title));
+    const thumb=document.createElement('img');
+    thumb.alt='';thumb.hidden=!card.picture;
+    if(card.picture)thumb.src='data:image/webp;base64,'+card.picture;
+    thumbs.set(id,thumb);
+    preview.append(thumb,newsText(card,card.title));
     choices.set(id,preview);options.append(preview);
     preview.onclick=()=>{
       if(run)return;
@@ -1317,6 +1336,16 @@ function mountRoom(root, bridge, sound) {
     if(run && words){const t=performance.now();field.value='';textTurn(run,words);measure('文字の送信・表示',t);}};
   return {measure,playGuide,stop:()=>{finish('');el('room-audio').hidden=true;},update(data){
     write(el('room-kind'),data.roomAI?'AI音声会話（OpenAIにマイク音声を送ります）':data.roomTTS?'AIの合成音声（利用できないときは収録音声）':'お試し会話（収録した日本語の合成音声）');
+    for(const [id,thumb] of thumbs){
+      const update=data.news?.[id],card=news[id];
+      if(update?.url===card.url && update.fact===card.fact && update.picture && thumb.hidden){
+        card.picture=update.picture;thumb.src='data:image/webp;base64,'+update.picture;thumb.hidden=false;
+        if(picker.value===id)showPicture(card);
+      }
+    }
+    if(data.galleryPending && !galleryTimer){
+      galleryTimer=setTimeout(()=>{galleryTimer=null;if(root.isConnected)bridge.send('gallery_poll',Date.now());},2200);
+    }
     receivePicture(data.pictureResult);
     receiveGuide(data.clip);
     const r=run,answer=data.roomAnswer;
@@ -2129,12 +2158,23 @@ return data=>{
     readingId=null;
     if(!readCurrent()){settleRead('中断');return;}
     const done=readEnd;
-    if(!data.reading.mp3){settleRead("エラー");done?.();$('free-status').textContent='読み上げを再度お試しください。';return;}
-    const player=audio('data:audio/mpeg;base64,'+data.reading.mp3);readingAudio=player;
-    $('free-status').textContent='';
-    player.onended=()=>{if(readingAudio===player){settleRead("完了");done?.();}};
-    player.onerror=()=>{if(readingAudio===player)settleRead("エラー");};
-    player.play().catch(()=>{if(readingAudio===player){settleRead("エラー");done?.();$('free-status').textContent='もう一度読み上げを押してね。';}});
+    const clips=data.reading.parts || (data.reading.mp3?[data.reading.mp3]:[]);
+    if(!clips.length){settleRead("エラー");done?.();$('free-status').textContent='読み上げを再度お試しください。';return;}
+    function playPart(index){
+      const player=audio('data:audio/mpeg;base64,'+clips[index]);readingAudio=player;
+      $('free-status').textContent='';
+      player.onended=()=>{
+        if(readingAudio!==player)return;
+        if(index+1===clips.length){settleRead('完了');done?.();return;}
+        setTimeout(()=>{if(readingAudio===player && readCurrent())playPart(index+1);},340);
+      };
+      function failed(){
+        if(readingAudio!==player)return;
+        readingAudio=null;settleRead('エラー');done?.();$('free-status').textContent='もう一度読み上げを押してね。';
+      }
+      player.onerror=failed;player.play().catch(failed);
+    }
+    playPart(0);
   }
 };
 }
