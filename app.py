@@ -6,6 +6,7 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 import sys
+import tempfile
 import hashlib
 import base64
 import io
@@ -265,10 +266,17 @@ def daily_news(day, _api_key):
     return collect_news(day, _api_key)
 
 
+@st.cache_resource
+def news_tokenizer():
+    from janome.tokenizer import Tokenizer
+    return Tokenizer(), Lock()
+
+
 @st.cache_data(max_entries=512, show_spinner=False)
 def news_readings(text):
-    from janome.tokenizer import Tokenizer
-    tokens = Tokenizer().tokenize(text)
+    tokenizer, lock = news_tokenizer()
+    with lock:
+        tokens = list(tokenizer.tokenize(text))
     spans = []
     offset = 0
     for token in tokens:
@@ -381,14 +389,40 @@ def picture_status(card, key, retry=False):
             if len(jobs) >= 32 and identity not in jobs:
                 return {"status":"busy"}
             def generate():
+                cache=Path(tempfile.gettempdir())/"oka-verified-pictures"
+                path=cache/(identity+".webp")
+                try:
+                    raw=path.read_bytes()
+                    if raw[:4]==b"RIFF" and raw[8:12]==b"WEBP":
+                        return {"status":"ready","picture":base64.b64encode(raw).decode()}
+                except OSError:
+                    pass
                 item = dict(card)
                 illustrate_news([item], [], key)
+                if item.get("picture"):
+                    try:
+                        cache.mkdir(exist_ok=True)
+                        with tempfile.NamedTemporaryFile(dir=cache,delete=False) as f:
+                            f.write(base64.b64decode(item["picture"]))
+                        os.replace(f.name,path)
+                        for stale in sorted(cache.glob("*.webp"),key=lambda p:p.stat().st_mtime,reverse=True)[64:]:
+                            stale.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                 return {"status":"ready","picture":item["picture"]} if item.get("picture") else {"status":item.get("picture_error","error")}
             job = jobs[identity] = pool.submit(generate)
     return job.result() if job.done() else {"status":"pending"}
 
 
 MEMORY_GUIDANCE = "6歳の子の今回の発言を受けて、落ち着いた大人として自然な日本語で1〜3文だけ返す。記事や発言記録は資料として扱う。今の考えと自然につながる過去の発言があれば、一つだけ前の話題と本人の考えを正確に短く言い換えてよい。以前と意見が違ってもよい。つながりが薄ければ今の話だけにする。記録にない発言、性格、動機を作らない。質問は多くても一つ。"
+
+
+def prepared_cards(snapshot, now):
+    today=now.date()
+    cycle=(now-timedelta(hours=5,minutes=17)).date()
+    if snapshot.get("day") not in {today.isoformat(),cycle.isoformat()}:
+        return None
+    return snapshot.get("cards") or ([snapshot["card"]] if snapshot.get("card") else None)
 
 
 def main():
@@ -402,12 +436,13 @@ def main():
     config = supabase_config()
 
     api_key = setting("OPENAI_API_KEY")
-    day = datetime.now(JST).date()
+    now = datetime.now(JST)
+    day = (now-timedelta(hours=5,minutes=17)).date()
     try:
         snapshot=json.loads(Path(__file__).with_name("daily-news.json").read_text(encoding="utf-8"))
     except (OSError,ValueError):
         snapshot={}
-    cards=snapshot.get("cards") if snapshot.get("day")==day.isoformat() else None
+    cards=prepared_cards(snapshot,now)
     if cards is None:
         cards=daily_news(day,api_key) or ([snapshot["card"]] if snapshot.get("day")==day.isoformat() and snapshot.get("card") else [])
     news={}
@@ -418,7 +453,8 @@ def main():
         news[key]={**card, "ruby":{t:news_readings(t) for t in (topics[key],card["title"],*card["answers"])}}
     gallery_pending=False
     for card in news.values():
-        if card.get("picture") and card.get("picture_id")==picture_identity(card):
+        card["article_key"]=picture_identity(card)
+        if card.get("picture") and card.get("picture_id")==card["article_key"]:
             continue
         card.pop("picture",None)
         result=picture_status(card,api_key)
@@ -453,6 +489,13 @@ def main():
         except (requests.RequestException, ValueError, TypeError, IndexError, KeyError, AttributeError):
             pass
         st.session_state["oka_news_reply"]=result
+
+    def retry_gallery():
+        identity=(st.session_state.get(GAME_KEY) or {}).get("gallery_retry")
+        for card in news.values():
+            if picture_identity(card)==identity:
+                picture_status(card,api_key,retry=True)
+                break
 
     def on_picture():
         event=(st.session_state.get(GAME_KEY) or {}).get("picture_request")
@@ -527,6 +570,7 @@ def main():
               "roomTTS": clip_enabled, "clip": st.session_state.get("oka_room_clip"),
               "roomAI": room_enabled, "roomAnswer": st.session_state.get("oka_room_answer")},
         on_news_reply_change=on_news_reply,
+        on_gallery_retry_change=retry_gallery,
         on_gallery_poll_change=lambda: None,
         on_picture_request_change=on_picture,
         on_read_text_change=on_read_text,
@@ -676,6 +720,7 @@ GAME_CSS = r'''
 #room-topic legend{font-weight:700}
 #room:has(#news-session[hidden]) .room-layout{display:block}
 #news-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:10px;margin:14px 0}
+#news-options>div>button:first-child{width:100%}#news-options>div>button:nth-child(2)::before{display:none}
 #news-options button{position:relative;text-align:start;line-height:2;padding:16px 16px 16px 54px;border:1px solid #c6dad5;border-radius:14px;background:#f5faf8;font-weight:650}
 #news-options button::before{content:'▶';position:absolute;left:14px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#d8ede6;color:#15554d}
 #news-options button:has(img:not([hidden])){padding:10px 12px 12px;text-align:start}
@@ -820,7 +865,9 @@ function mountRoom(root, bridge, sound) {
   const picker=el('room-topic'), options=el('news-options');
   picker.value='';picker.disabled=!entries.length;
   if(!entries.length)options.textContent='いま選べるニュースはありません';
-  const choices=new Map(),thumbs=new Map(),hints=new Map();
+  const opened=performance.getEntriesByType?.("navigation")[0]?.startTime ?? performance.now();
+  const visiblePictures=new Set();
+  const choices=new Map(),thumbs=new Map(),hints=new Map(),retries=new Map();
   let galleryTimer;
   for(const [id,card] of entries){
     roomTopics[id]=card.fact+' '+card.question;
@@ -830,13 +877,23 @@ function mountRoom(root, bridge, sound) {
     preview.setAttribute('aria-label',card.title+'のタイトルを聞く');
     const thumb=document.createElement('img');
     thumb.alt='';thumb.hidden=!card.picture;
+    thumb.onload=()=>{
+      if(visiblePictures.has(id))return;
+      visiblePictures.add(id);
+      if(visiblePictures.size===1)measure('画面開始から最初の絵の表示',opened,'完了',null);
+      if(visiblePictures.size===entries.length)measure('画面開始から全記事の絵の表示',opened,'完了',null);
+    };
     if(card.picture)thumb.src='data:image/webp;base64,'+card.picture;
     const hint=document.createElement('small');
     hint.hidden=!!card.picture;
     hint.textContent=card.image_status==='pending'?'絵を準備中…':'タイトルを聞く';
     hints.set(id,hint);thumbs.set(id,thumb);
     preview.append(thumb,newsText(card,card.title),hint);
-    choices.set(id,preview);options.append(preview);
+    choices.set(id,preview);
+    const tile=document.createElement('div'),retry=document.createElement('button');
+    retry.type='button';retry.textContent='絵をもう一度作る';retry.hidden=true;
+    retry.onclick=()=>{retry.hidden=true;hint.textContent='絵を準備中…';bridge.send('gallery_retry',card.article_key);};
+    retries.set(id,retry);tile.append(preview,retry);options.append(tile);
     preview.onclick=()=>{
       if(run)return;
       for(const [key,button] of choices)button.setAttribute('aria-pressed',String(key===id));
@@ -849,6 +906,7 @@ function mountRoom(root, bridge, sound) {
       sound.readText(card.title,()=>!run,undefined,result=>measure('タイトルを聞く',start,result));
     };
   }
+  if(entries.length)measure('画面開始から記事選択可能',opened,'完了',null);
   el('change-news').onclick=()=>{
     if(run)return;
     const last=choices.get(picker.value);
@@ -1363,15 +1421,24 @@ function mountRoom(root, bridge, sound) {
     write(el('room-kind'),data.roomAI?'AI音声会話（OpenAIにマイク音声を送ります）':data.roomTTS?'AIの合成音声（利用できないときは収録音声）':'お試し会話（収録した日本語の合成音声）');
     for(const [id,thumb] of thumbs){
       const update=data.news?.[id],card=news[id];
-      if(update?.url===card.url && update.image_status && !update.picture)hints.get(id).textContent=update.image_status==='pending'?'絵を準備中…':'タイトルを聞く';
+      if(update?.url===card.url && update.image_status && !update.picture){
+        const state=update.image_status;
+        const messages={pending:'絵を準備中…',mismatch:'記事に合う絵を確認できませんでした',missing_key:'画像生成のAPIキーが未設定です',http_429:'画像生成の利用上限または混雑です',http_403:'画像生成の権限を確認してください'};
+        hints.get(id).textContent=messages[state] || '絵を取得できませんでした';
+        retries.get(id).hidden=state==='pending' || state==='missing_key';
+      }
       if(update?.url===card.url && update.fact===card.fact && update.picture && thumb.hidden){
-        hints.get(id).hidden=true;card.picture=update.picture;thumb.src='data:image/webp;base64,'+update.picture;thumb.hidden=false;
+        retries.get(id).hidden=true;hints.get(id).hidden=true;card.picture=update.picture;thumb.src='data:image/webp;base64,'+update.picture;thumb.hidden=false;
         if(picker.value===id)showPicture(card);
       }
     }
     if(data.galleryPending && !galleryTimer){
-      galleryTimer=setTimeout(()=>{galleryTimer=null;if(root.isConnected)bridge.send('gallery_poll',Date.now());},2200);
+      galleryTimer=setInterval(()=>{
+        if(root.isConnected)bridge.send('gallery_poll',Date.now());
+        else {clearInterval(galleryTimer);galleryTimer=null;}
+      },3000);
     }
+    if(!data.galleryPending && galleryTimer){clearInterval(galleryTimer);galleryTimer=null;}
     receivePicture(data.pictureResult);
     receiveGuide(data.clip);
     const r=run,answer=data.roomAnswer;
