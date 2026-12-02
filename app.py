@@ -515,16 +515,18 @@ GAME_HTML = r'''<div class="oka-game" lang="ja">
 <section id="room" class="procedure">
 <h2>みんなでお話</h2>
 <div class="room-layout"><div class="room-conversation">
+<fieldset id="room-topic"><legend>きになるニュースをタップして、タイトルをきこう</legend><div id="news-options"></div><button class="primary" id="confirm-news" type="button" hidden>このニュースでお話する</button></fieldset>
+<div id="news-session" hidden><button id="change-news" type="button">‹ ニュースをえらび直す</button>
 <label for="room-count">話す人の人数</label> <select id="room-count"><option value="1">1人</option><option value="2">2人</option><option value="3" selected>3人</option></select> ＋ 自分<p id="room-names"></p>
-<fieldset id="room-topic"><legend>ニュースをえらぶ</legend><div id="news-options"></div></fieldset><p id="room-question"></p><details id="news-source" hidden><summary>保護者向け・記事の出典</summary><a id="news-link" target="_blank" rel="noopener noreferrer"></a></details>
+<p id="room-question"></p><details id="news-source" hidden><summary>保護者向け・記事の出典</summary><a id="news-link" target="_blank" rel="noopener noreferrer"></a></details>
 <p id="room-turn-guide">__ROOM_TURN_GUIDE__</p>
 
 <details id="free-read"><summary>好きな文章を読み上げる</summary><label for="free-text">読み上げる文章（Googleに送信）</label><textarea id="free-text" maxlength="600" rows="2"></textarea><button type="button" id="read-free">読み上げる</button><span id="free-status" role="status"></span></details>
 <p id="room-kind"></p><div class="controls"><button class="primary" id="room-start" type="button">自分で話す</button><button id="room-guide" type="button">題材をもう一度聞く</button><button class="primary" id="room-talk" type="button" hidden>自分で話す</button><button id="room-stop" hidden>終わる</button><button id="room-audio" hidden>声を聞く</button></div>
 <p id="room-status" role="status"></p><div id="room-log" role="log"></div>
 <form id="room-form" hidden><label for="room-text">文字で話す</label><div class="controls"><input id="room-text" maxlength="300"><button>伝える</button></div></form>
-</div>
-<div><aside class="room-notes" aria-labelledby="room-notes-title">
+</div></div>
+<div id="news-side" hidden><aside class="room-notes" aria-labelledby="room-notes-title">
 <h3 id="room-notes-title">自分の意見</h3>
 <ol id="room-opinions"></ol>
 </aside><figure id="news-art" hidden style="margin:12px 0"><img id="news-picture" style="width:100%;height:auto;border-radius:12px" alt=""><figcaption id="picture-status" aria-live="polite"></figcaption><button id="picture-retry" type="button" hidden>もう一度、絵を作る</button></figure></div></div>
@@ -640,9 +642,12 @@ GAME_CSS = r'''
 .room-notes{border:1px solid var(--line);border-radius:10px;background:var(--paper);padding:12px 16px;overflow-wrap:anywhere}
 #room-topic{border:0;padding:0;margin:12px 0;min-width:0;width:100%}
 #room-topic legend{font-weight:700}
-#news-options>div{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 0;border-bottom:1px solid #dce6e3}
-#news-options strong{flex:1 1 100%;line-height:1.8}
-#news-options button[aria-pressed=true]{background:#17675e;color:white}
+#room:has(#news-session[hidden]) .room-layout{display:block}
+#news-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:10px;margin:14px 0}
+#news-options button{position:relative;text-align:start;line-height:2;padding:16px 16px 16px 54px;border:1px solid #c6dad5;border-radius:14px;background:#f5faf8;font-weight:650}
+#news-options button::before{content:'▶';position:absolute;left:14px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#d8ede6;color:#15554d}
+#news-options button[aria-pressed=true]{outline:2px solid #17675e;background:#e3f3ed}
+#confirm-news{width:100%;min-height:46px}#change-news{display:block;margin-bottom:12px}#change-news[hidden],#room [hidden]{display:none!important}
 .room-notes ol{margin:8px 0 0;padding-inline-start:1.45em}
 .room-notes ol:empty{display:none}
 .room-notes li+li{margin-top:6px}
@@ -783,27 +788,31 @@ function mountRoom(root, bridge, sound) {
   for(const [id,card] of entries){
     roomTopics[id]=card.fact+' '+card.question;
     answers[id]=card.answers;
-    const row=document.createElement('div'),title=document.createElement('strong');
-    title.append(newsText(card,card.title));
-    const preview=document.createElement('button'),choose=document.createElement('button');
-    preview.type=choose.type='button';
-    preview.textContent='タイトルを聞く';choose.textContent='このニュースを選ぶ';
+    const preview=document.createElement('button');
+    preview.type='button';preview.setAttribute('aria-pressed','false');
     preview.setAttribute('aria-label',card.title+'のタイトルを聞く');
-    choose.setAttribute('aria-label',card.title+'を選ぶ');
-    choose.setAttribute('aria-pressed','false');choices.set(id,choose);
+    preview.append(newsText(card,card.title));
+    choices.set(id,preview);options.append(preview);
     preview.onclick=()=>{
       if(run)return;
+      for(const [key,button] of choices)button.setAttribute('aria-pressed',String(key===id));
+      const confirm=el('confirm-news');confirm.hidden=false;
+      confirm.onclick=()=>{
+        picker.value=id;picker.hidden=true;el('news-session').hidden=false;el('news-side').hidden=false;
+        picker.onchange();el('room-start').focus();
+      };
       const start=performance.now();
       sound.readText(card.title,()=>!run,undefined,result=>measure('タイトルを聞く',start,result));
     };
-    choose.onclick=()=>{
-      if(run)return;
-      picker.value=id;
-      for(const [key,button] of choices)button.setAttribute('aria-pressed',String(key===id));
-      picker.onchange();
-    };
-    row.append(title,preview,choose);options.append(row);
   }
+  el('change-news').onclick=()=>{
+    if(run)return;
+    const last=choices.get(picker.value);
+    sound.stopRead();stopGuide();picker.value='';question();picker.hidden=false;
+    el('news-session').hidden=true;el('news-side').hidden=true;
+    el('confirm-news').hidden=true;last?.setAttribute('aria-pressed','false');last?.focus();
+    log.replaceChildren();opinions.replaceChildren();status.replaceChildren();
+  };
   function newsText(card,text){
     const f=document.createDocumentFragment();
     for(const [word,reading] of card.ruby[text]){
@@ -953,7 +962,7 @@ function mountRoom(root, bridge, sound) {
   el('room-topic').onchange=()=>{question();playGuide("ニュースを選ぶ");};
   question();
   for(const sel of ['#mode-room','#room h2','#room-notes-title','#room label','#room button','#room-turn-guide']){
-    root.querySelectorAll(sel).forEach(node=>write(node,plain(node)));
+    root.querySelectorAll(sel).forEach(node=>{if(!node.closest?.("#news-options"))write(node,plain(node));});
   }
   const later = (r, fn, ms) => {
     const id = setTimeout(() => {r.timers.delete(id); if (run === r) fn();},ms);
@@ -999,7 +1008,7 @@ function mountRoom(root, bridge, sound) {
       window.removeEventListener('pagehide', r.leave);
       r.observer.disconnect();
     }
-    el('room-start').hidden=false;el('free-read').hidden=false;el('room-audio').hidden=true; el('room-start').disabled=!el('room-topic').value; el('room-stop').hidden=true;
+    el('change-news').hidden=false;el('room-start').hidden=false;el('free-read').hidden=false;el('room-audio').hidden=true; el('room-start').disabled=!el('room-topic').value; el('room-stop').hidden=true;
     el('room-talk').hidden=true; el('room-talk').disabled=false;
     guideButton.hidden=false;
     el('room-count').disabled=false;el('room-topic').disabled=!entries.length; el('room-form').hidden=true;
@@ -1292,7 +1301,7 @@ function mountRoom(root, bridge, sound) {
     const r={replySequence:0,started,cast,topic:el('room-topic').value,live:!!bridge.data.roomAI,
       id:Date.now()+'-'+Math.random().toString(36).slice(2),timers:new Set(),count:0,who:0,utterance:0,
       transcriptRows:new Map()};
-    run=r;el('room-start').hidden=true;el('free-read').hidden=true;el('room-start').disabled=true;el('room-topic').disabled=true;el('room-stop').hidden=false;
+    run=r;el('change-news').hidden=true;el('room-start').hidden=true;el('free-read').hidden=true;el('room-start').disabled=true;el('room-topic').disabled=true;el('room-stop').hidden=false;
     guideButton.hidden=true;
     r.leave=()=>finish('');window.addEventListener('pagehide',r.leave);
     r.observer=new MutationObserver(()=>{if(run===r && !root.isConnected) finish('');});
