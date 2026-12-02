@@ -3,6 +3,8 @@ from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 import sys
 import base64
 import io
@@ -339,6 +341,34 @@ def japanese_mp3(text):
     return base64.b64encode(audio).decode("ascii")
 
 
+@st.cache_resource
+def picture_workers():
+    return ThreadPoolExecutor(max_workers=2), Lock(), {}
+
+
+def picture_status(card, key, retry=False):
+    if not key:
+        return {"status":"missing_key"}
+    pool, lock, jobs = picture_workers()
+    identity = (card["url"], card["fact"])
+    with lock:
+        job = jobs.get(identity)
+        if job is None or (retry and job.done() and not job.result().get("picture")):
+            for old in list(jobs):
+                if len(jobs) < 32:
+                    break
+                if jobs[old].done() and old != identity:
+                    del jobs[old]
+            if len(jobs) >= 32 and identity not in jobs:
+                return {"status":"busy"}
+            def generate():
+                item = dict(url=card["url"], fact=card["fact"])
+                illustrate_news([item], [], key)
+                return {"status":"ready","picture":item["picture"]} if item.get("picture") else {"status":item.get("picture_error","error")}
+            job = jobs[identity] = pool.submit(generate)
+    return job.result() if job.done() else {"status":"pending"}
+
+
 def main():
     st.set_page_config(page_title="大岡越前チャレンジ｜赤い電車", page_icon="🚂", layout="wide")
     st.html("""
@@ -368,6 +398,15 @@ def main():
 
     clip_enabled = bool(api_key and setting("OKA_ROOM_TTS_ENABLED").lower() == "true")
 
+    def on_picture():
+        event=(st.session_state.get(GAME_KEY) or {}).get("picture_request")
+        if not isinstance(event, dict):
+            return
+        card=news.get(event.get("topic"))
+        if card and card["url"] == event.get("url"):
+            result=picture_status(card, api_key, event.get("retry") is True)
+            st.session_state["oka_picture"]={**result,"url":card["url"],"fact":card["fact"],"request":event.get("request")}
+
     def on_read_text():
         event = (st.session_state.get(GAME_KEY) or {}).get("read_text")
         if not isinstance(event, dict):
@@ -395,7 +434,7 @@ def main():
             if not isinstance(topic, str) or topic not in ROOM_TOPICS:
                 return
             words = "\n".join((ROOM_TOPICS[topic], ROOM_TURN_GUIDE, ROOM_START_GUIDE))
-        elif not isinstance(words, str) or not any(words in lines for lines in ADULT_ANSWERS.values()) and not (news and words in news["answers"]) and not any(words in lines for _,_,lines in NEWS_THEMES):
+        elif not isinstance(words, str) or not any(words in lines for lines in ADULT_ANSWERS.values()) and not (any(words in c["answers"] for c in news.values())) and not any(words in lines for _,_,lines in NEWS_THEMES):
             return
         result = {"id": ident}
         try:
@@ -427,9 +466,10 @@ def main():
     )
     game(
         key=GAME_KEY,
-        data={"news": news, "adultAnswers": ADULT_ANSWERS, "reading": st.session_state.get("oka_read_text"), "saveEnabled": config is not None, "result": st.session_state.get(SAVE_KEY),
+        data={"news": news, "pictureResult":st.session_state.get("oka_picture"), "adultAnswers": ADULT_ANSWERS, "reading": st.session_state.get("oka_read_text"), "saveEnabled": config is not None, "result": st.session_state.get(SAVE_KEY),
               "roomTTS": clip_enabled, "clip": st.session_state.get("oka_room_clip"),
               "roomAI": room_enabled, "roomAnswer": st.session_state.get("oka_room_answer")},
+        on_picture_request_change=on_picture,
         on_read_text_change=on_read_text,
         on_room_clip_change=on_room_clip,
         on_room_offer_change=on_room_offer,
@@ -461,7 +501,7 @@ GAME_HTML = r'''<div class="oka-game" lang="ja">
 <div><aside class="room-notes" aria-labelledby="room-notes-title">
 <h3 id="room-notes-title">自分の意見</h3>
 <ol id="room-opinions"></ol>
-</aside><figure id="news-art" hidden style="margin:12px 0"><img id="news-picture" style="width:100%;height:auto;border-radius:12px" alt=""><figcaption>ニュースのイメージ（AIによる挿絵）</figcaption></figure></div></div>
+</aside><figure id="news-art" hidden style="margin:12px 0"><img id="news-picture" style="width:100%;height:auto;border-radius:12px" alt=""><figcaption id="picture-status" aria-live="polite"></figcaption><button id="picture-retry" type="button" hidden>もう一度、絵を作る</button></figure></div></div>
 <details><summary>保護者向け・動作ログ</summary><button type="button" id="download-log">ログを保存（JSON）</button></details>
 </section><div id="case-screen" hidden>
 <section class="case" aria-labelledby="case-title">
@@ -721,14 +761,44 @@ function mountRoom(root, bridge, sound) {
   const guideLines = ['room-turn-guide','room-start-guide'].map(id=>plain(el(id)));
   const guideClips = new Map();
   let pendingGuide, guideAudio, guideTimer, guideSequence = 0, guideSpeech = 0;
+  let pictureTimer,pictureRequest,pictureSerial=0;
+  function showPicture(card){
+    const pic=el('news-picture');
+    pic.src='data:image/webp;base64,'+card.picture;pic.alt=card.fact;pic.hidden=false;
+    el('picture-status').textContent='ニュースのイメージ（AIによる挿絵）';
+  }
+  function requestPicture(retry){
+    const topic=el('room-topic').value,card=news?.[topic];
+    if(!card || !root.isConnected)return;
+    pictureRequest=Date.now()+'-'+(++pictureSerial);
+    el('picture-status').textContent='記事の絵を作っています…';
+    el('picture-retry').hidden=true;
+    bridge.send('picture_request',{topic,url:card.url,request:pictureRequest,retry});
+  }
+  function receivePicture(result){
+    const card=news?.[el('room-topic').value];
+    if(!card || !result || !pictureRequest || result.request!==pictureRequest || result.url!==card.url || result.fact!==card.fact)return;
+    pictureRequest=null;
+    if(result.status==='pending'){pictureTimer=setTimeout(()=>requestPicture(false),2500);return;}
+    if(result.picture){card.picture=result.picture;showPicture(card);return;}
+    const reasons={missing_key:'StreamlitのOPENAI_API_KEYを確認してください。',http_401:'APIキーを確認してください。',http_403:'APIキーの画像生成権限を確認してください。',http_429:'APIの利用上限または混雑により、絵を作れませんでした。'};
+    el('picture-status').textContent=reasons[result.status] || '記事の絵を作れませんでした。';
+    el('picture-retry').hidden=false;
+  }
+  el('picture-retry').onclick=()=>requestPicture(true);
   function question(){
     const id=el('room-topic').value,card=news?.[id];
     el('room-start').disabled=!id;guideButton.disabled=!id;
     el('room-question').hidden=!id;
-    const art=el('news-art'),pic=el('news-picture');
-    art.hidden=!card?.picture;
-    if(card?.picture){pic.src='data:image/webp;base64,'+card.picture;pic.alt=card.fact;}
-    else pic.removeAttribute('src');
+    clearTimeout(pictureTimer);pictureRequest=null;
+    el('news-art').hidden=!card;
+    el('news-picture').hidden=!card?.picture;
+    el('picture-retry').hidden=true;
+    if(card?.picture) showPicture(card);
+    else if(card){
+      el('news-picture').removeAttribute('src');
+      requestPicture(false);
+    }
     el('news-source').hidden=!card;
     if(!id) return;
     if(card){
@@ -1140,6 +1210,7 @@ function mountRoom(root, bridge, sound) {
     if(run && words){const t=performance.now();field.value='';textTurn(run,words);measure('文字の送信・表示',t);}};
   return {measure,playGuide,stop:()=>{finish('');el('room-audio').hidden=true;},update(data){
     write(el('room-kind'),data.roomAI?'AI音声会話（OpenAIにマイク音声を送ります）':data.roomTTS?'AIの合成音声（利用できないときは収録音声）':'お試し会話（収録した日本語の合成音声）');
+    receivePicture(data.pictureResult);
     receiveGuide(data.clip);
     const r=run,answer=data.roomAnswer;
     if(r?.clipId && data.clip?.id===r.clipId)r.playClip(data.clip);
@@ -2000,6 +2071,8 @@ def illustrate_news(cards, previous, api_key):
             card["picture"] = picture
             print(f"News illustration completed in {monotonic()-started:.1f}s")
         except (requests.RequestException, ValueError, TypeError, KeyError, IndexError) as error:
+            status=getattr(getattr(error,"response",None),"status_code",None)
+            card["picture_error"]=f"http_{status}" if status else "error"
             print(f"News illustration unavailable ({type(error).__name__})")
 
 
