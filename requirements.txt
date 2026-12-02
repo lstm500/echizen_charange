@@ -1,2 +1,4 @@
-streamlit==1.56.0
-requests==2.34.2
+streamlit>=1.51
+requests
+websockets>=14
+Janome==0.5.0
