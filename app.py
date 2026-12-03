@@ -789,17 +789,36 @@ def main():
 
     def on_news_reply():
         event=(st.session_state.get(game_key) or {}).get("news_reply")
-        if not api_key or not isinstance(event,dict):
+        started = monotonic()
+        request_id = event.get("id") if isinstance(event, dict) else None
+        log_id = request_id if isinstance(request_id, str) and re.fullmatch(
+            r"[0-9]{10,16}-[a-z0-9]{0,32}-reply-[0-9]{1,8}", request_id
+        ) else "unknown"
+
+        def trace(stage):
+            elapsed = round((monotonic() - started) * 1000)
+            print(f"[news_reply] id={log_id} stage={stage} elapsed_ms={elapsed}",
+                  file=sys.stderr, flush=True)
+
+        trace("callback")
+        if not api_key:
+            trace("missing_openai_key")
+            return
+        if not isinstance(event, dict):
+            trace("missing_event")
             return
         card=news.get(event.get("topic"))
         if not card or card["url"] != event.get("url"):
+            trace("article_mismatch")
             return
-        result={"id":event.get("id")}
+        result={"id":request_id}
         history = event.get("history")
         history = [row for row in history[:6] if isinstance(row, dict)] if isinstance(history, list) else []
         current = str(event.get("words", "")) + card["title"]
         pairs = {current[i:i+2] for i in range(len(current)-1)}
+        trace("history_start")
         previous = [r for r in child_records(event) if r.get("play") != event.get("play")]
+        trace("history_ready")
         previous.sort(key=lambda r: sum(pair in (r["title"] + r["words"]) for pair in pairs), reverse=True)
         for row in previous:
             memory = {"記事": row["title"], "問い": row["question"], "発言": row["words"][:500]}
@@ -809,6 +828,8 @@ def main():
                 break
         payload={"話し相手":str(event.get("speaker",""))[:20], "直前の会話":event.get("dialog", [])[-10:], "記事の概要":card.get("summary","")[:400], "記事":card["fact"],"問い":card["question"],"今回の発言":str(event.get("words",""))[:600],
                  "過去の記録":history[:6] if isinstance(history,list) else []}
+        trace("openai_start")
+        diagnosis = "ok"
         try:
             response=requests.post("https://api.openai.com/v1/chat/completions",
                 headers={"Authorization":"Bearer "+api_key},json={"model":"gpt-4o-mini",
@@ -817,12 +838,16 @@ def main():
                 "max_tokens":240},timeout=(3,12))
             response.raise_for_status()
             result["text"]=response.json()["choices"][0]["message"]["content"].strip()[:400]
+            if not result["text"]:
+                diagnosis = "empty_reply"
         except requests.RequestException as error:
             status = getattr(getattr(error, "response", None), "status_code", None)
-            LOGGER.warning("News reply unavailable (%s, HTTP %s)", type(error).__name__, status)
+            diagnosis = f"openai_http_{status}" if type(status) is int else f"openai_{type(error).__name__}"
         except (ValueError, TypeError, IndexError, KeyError, AttributeError) as error:
-            LOGGER.warning("Invalid news reply (%s)", type(error).__name__)
+            diagnosis = f"invalid_reply_{type(error).__name__}"
+        result["diagnosis"] = diagnosis
         st.session_state["oka_news_reply"]=result
+        trace(diagnosis)
 
     def retry_gallery():
         identity=(st.session_state.get(game_key) or {}).get("gallery_retry")
@@ -1209,9 +1234,10 @@ function mountRoom(root, bridge, sound) {
   const news=bridge.data.news;
   const logKey='oka-news-performance-v1';
   function saved(){try{return JSON.parse(localStorage.getItem(logKey)||'[]');}catch{return [];}}
-  function measure(action,start,result='完了',play=run?.id || null){
+  function measure(action,start,result='完了',play=run?.id || null,requestId){
     const rows=saved();
-    rows.push({at:new Date().toISOString(),action,ms:Math.round(performance.now()-start),result,play});
+    rows.push({at:new Date().toISOString(),action,ms:Math.round(performance.now()-start),result,play,
+      ...(requestId?{request_id:requestId}:{})});
     try{localStorage.setItem(logKey,JSON.stringify(rows.slice(-1500)));}catch{}
   }
   el('download-log').onclick=()=>{
@@ -1753,11 +1779,13 @@ function mountRoom(root, bridge, sound) {
     const retry=el('room-retry');
     retry.hidden=true;
     const id=r.id+'-reply-'+(++r.replySequence);
+    const started=performance.now();
     const history=past(r,words);
     r.replyId=id;
-    r.completeReply=text=>{
+    r.completeReply=(text,diagnosis)=>{
       if(run!==r || r.replyId!==id)return;
       r.replyId=null;
+      measure('AIの返事',started,diagnosis,r.id,id);
       if(text){turn(r,true,text);return;}
       write(status,'返事を受け取れませんでした。');
       retry.hidden=false;
@@ -1765,7 +1793,8 @@ function mountRoom(root, bridge, sound) {
     };
     write(status,'返事を考えています…');
     bridge.send('news_reply',{id,profile,play:r.id,topic:r.topic,url:news[r.topic].url,words,history,dialog:r.dialog.slice(-10),speaker:r.cast[r.count%r.cast.length].name});
-    later(r,()=>{if(r.replyId===id)r.completeReply('');},18000);
+    measure('AIの返事をリクエスト',started,'送信',r.id,id);
+    later(r,()=>r.completeReply('','browser_timeout'),18000);
   }
   function ready(r){r.ready=true;measure("開始から会話準備",r.started,"完了",r.id);}
   function local(r) {
@@ -1935,7 +1964,10 @@ function mountRoom(root, bridge, sound) {
     receivePicture(data.pictureResult);
     receiveGuide(data.clip);
     const r=run,answer=data.roomAnswer;
-    if(r?.replyId && data.replyResult?.id===r.replyId)r.completeReply(data.replyResult.text || "");
+    if(r?.replyId && data.replyResult?.id===r.replyId){
+      const {text,diagnosis}=data.replyResult;
+      r.completeReply(text || '',diagnosis || (text?'ok':'empty_reply'));
+    }
     if(r?.clipId && data.clip?.id===r.clipId)r.playClip(data.clip);
     if(!r || !answer || answer.id!==r.id || r.applied)return;
     r.applied=true;
