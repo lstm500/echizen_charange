@@ -1015,7 +1015,10 @@ GAME_HTML = r'''<div class="oka-game" lang="ja">
 <p id="room-turn-guide" data-guide="__ROOM_TURN_GUIDE__">__ROOM_TURN_GUIDE__</p>
 
 <details id="free-read"><summary>好きな文章を読み上げる</summary><label for="free-text">読み上げる文章（端末の日本語音声が使えない場合はGoogleに送信）</label><textarea id="free-text" maxlength="600" rows="2"></textarea><button type="button" id="read-free">読み上げる</button><span id="free-status" role="status"></span></details>
-<p id="room-kind"></p><div class="controls"><button class="primary" id="room-start" type="button">自分で話す</button><button id="room-guide" type="button">題材をもう一度聞く</button><button class="primary" id="room-talk" type="button" hidden>自分で話す</button><button id="room-stop" hidden>終わる</button><button id="room-audio" hidden>声を聞く</button><button id="room-retry" type="button" hidden>返事をもう一度受け取る</button></div>
+<p id="room-kind"></p>
+<div id="voice-review" hidden><label for="voice-draft">聞き取ったことば</label>
+<textarea id="voice-draft" rows="3"></textarea></div>
+<div class="controls"><button class="primary" id="room-start" type="button">自分で話す</button><button id="room-guide" type="button">題材をもう一度聞く</button><button class="primary" id="room-talk" type="button" hidden>自分で話す</button><button id="voice-redo" type="button" hidden>話し直す</button><button id="room-stop" hidden>終わる</button><button id="room-audio" hidden>声を聞く</button><button id="room-retry" type="button" hidden>返事をもう一度受け取る</button></div>
 <p id="room-status" role="status"></p><div id="room-log" role="log"></div>
 <form id="room-form" hidden><label for="room-text">文字で話す</label><div class="controls"><input id="room-text" maxlength="300"><button>伝える</button></div></form>
 <details id="news-source" hidden><summary>保護者向け・記事の出典</summary><a id="news-link" target="_blank" rel="noopener noreferrer"></a></details>
@@ -1140,6 +1143,9 @@ GAME_CSS = r'''
 #story-archive summary{cursor:pointer;padding:8px 2px;font-weight:650}
 #story-archive img{display:block;width:min(100%,480px);height:auto;border-radius:10px}
 #archive-status:empty{display:none}
+#room #room-talk.confirm-voice{background:#ffce65;color:#382407;border:2px solid #976013}
+#voice-review{margin:12px 0;padding:12px;background:#fff6df;border-radius:10px}
+#voice-draft{width:100%;box-sizing:border-box;font:inherit;color:#15385f}
 #room-topic legend{font-weight:700}
 #room:has(#news-session[hidden]) .room-layout{display:block}
 #news-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:10px;margin:14px 0}
@@ -1678,6 +1684,7 @@ function mountRoom(root, bridge, sound) {
   }
   function finish(message) {
     stopGuide();
+    clearVoiceReview();
     const r = run;
     run = null;
     if (r) {
@@ -1685,7 +1692,7 @@ function mountRoom(root, bridge, sound) {
       if(!r.ready) measure('開始から会話準備',r.started,result,r.id);
       if(r.micStarted!=null) measure('音声入力',r.micStarted,'中断',r.id);
       measure('プレイ時間',r.started,result,r.id);
-      for (const {note} of r.transcriptRows.values()) note.remove();
+      r.transcriptRows.clear();
       for (const id of r.timers) clearTimeout(id);
       r.rec?.abort(); r.pc?.close();
       r.stream?.getTracks().forEach(t=>t.stop());
@@ -1739,7 +1746,7 @@ function mountRoom(root, bridge, sound) {
     r.channel.send(JSON.stringify(event)); return true;
   }
   function turn(r, reply=false, generated='') {
-    if (r.busy || r.child) return;
+    if (r.busy || r.child || r.reviewing || r.transcriptRows.size) return;
     clearNext(r);
     write(status,'お話中');
     const choices=answers[r.topic];
@@ -1765,13 +1772,13 @@ function mountRoom(root, bridge, sound) {
     }
   }
   function respond(r) {
-    if (!r.pending || r.busy || r.child) return;
+    if (!r.pending || r.busy || r.child || r.reviewing || r.transcriptRows.size) return;
     r.pending=false; turn(r,true);
   }
   function endTurn(r) {
     if (!r.ended || !r.played) return;
     r.busy=false;
-    if (r.pending) respond(r); else if(!r.child) write(status,'続けて話せるよ。');
+    if (r.pending) respond(r); else if(!r.child && !r.reviewing && !r.transcriptRows.size) write(status,'続けて話せるよ。');
   }
   function stopFriendVoice(r) {
     r.replyId=null;
@@ -1816,6 +1823,7 @@ function mountRoom(root, bridge, sound) {
     write(status,message);
   }
   function startListening(r) {
+    r.pending=false;
     r.micStarted=performance.now();
     clearNext(r);
     clearTimeout(r.overlap);
@@ -1855,7 +1863,7 @@ function mountRoom(root, bridge, sound) {
     if(run!==r || !r.micOpen)return;
     const words=r.parts.join('')+r.partial;
     closeMic(r,true);
-    if(words.trim())textTurn(r,words.trim(),true);
+    if(words.trim())reviewVoice(r,words.trim());
     else stopListening(r,'聞き取れなかったよ。もう一度話してね。');
   }
   function startDeviceRecognition(r){
@@ -1893,6 +1901,37 @@ function mountRoom(root, bridge, sound) {
     };
     try{rec.start();}catch{stopListening(r,'マイクを使えません。文字で参加できます。');}
   }
+  function clearVoiceReview(){
+    el('voice-review').hidden=true;
+    el('voice-redo').hidden=true;
+    el('voice-draft').value='';
+    const button=el('room-talk');
+    button.classList.remove('confirm-voice');
+    write(button,'自分で話す');
+    button.disabled=false;
+  }
+  function reviewVoice(r,words){
+    r.reviewing=true;
+    micDone(r,'完了');
+    el('room-form').hidden=true;
+    el('voice-draft').value=words;
+    el('voice-review').hidden=false;
+    el('voice-redo').hidden=false;
+    const button=el('room-talk');
+    button.classList.add('confirm-voice');
+    write(button,'この内容でOK');
+    button.disabled=false;
+    write(status,'ことばを確認してね。ちがうところは直せるよ。');
+  }
+  el('voice-draft').oninput=()=>{
+    if(run?.reviewing)el('room-talk').disabled=!el('voice-draft').value.trim();
+  };
+  el('voice-redo').onclick=()=>{
+    if(!run?.reviewing)return;
+    run.reviewing=false;
+    clearVoiceReview();el('room-form').hidden=false;
+    startListening(run);
+  };
   function textTurn(r,words,fromVoice = false) {
     if (r.child) closeMic(r,true);
     clearNext(r); line('自分',words,fromVoice);
@@ -1967,32 +2006,24 @@ function mountRoom(root, bridge, sound) {
         if (!r.micOpen || !r.finishing) break;
         closeMic(r);
         el('room-talk').disabled=true;
-        const note = document.createElement('li');
-        note.hidden = true;
-        opinions.append(note);
-        r.transcriptRows.set(event.item_id,{row:line('自分','🎙'),note});
+        el('room-form').hidden=true;
+        write(status,'聞き取ったことばを文字にしています。');
+        r.transcriptRows.add(event.item_id);
         break;
       }
-      case 'conversation.item.input_audio_transcription.completed': {
-        const entry = r.transcriptRows.get(event.item_id);
-        r.transcriptRows.delete(event.item_id);
-        if (!entry) break;
-        el('room-talk').disabled=false;
-        const {row,note} = entry;
-        const words = event.transcript?.trim();
-        if (words) {
-          row.classList.add('voice-input');
-          write(row,'自分　'+words);
-          addOpinion(words,true,note);remember(r,words,"音声");r.lastChild=words;micDone(r,"完了");
-          r.dialog.push({名前:"自分",発言:words});r.pending=true;respond(r);
-        } else {note.remove();micDone(r,"未認識");}
+      case 'conversation.item.input_audio_transcription.completed':
+      case 'conversation.item.input_audio_transcription.failed': {
+        if(!r.transcriptRows.delete(event.item_id))break;
+        // Only the reviewed text should enter the conversation, including any edits.
+        send(r,{type:'conversation.item.delete',item_id:event.item_id});
+        const words=event.transcript?.trim();
+        if(words)reviewVoice(r,words);
+        else{
+          el('room-form').hidden=false;
+          stopListening(r,'聞き取れなかったよ。もう一度話してね。');
+        }
         break;
       }
-      case 'conversation.item.input_audio_transcription.failed':
-        el('room-talk').disabled=false;write(status,'聞き取れなかったよ。もう一度話してね。');
-        micDone(r,'未認識');
-        r.transcriptRows.get(event.item_id)?.note.remove();
-        r.transcriptRows.delete(event.item_id); break;
       case 'response.created':
         r.responseId=event.response.id; break;
       case 'response.output_audio_transcript.done':
@@ -2076,7 +2107,7 @@ function mountRoom(root, bridge, sound) {
     el('room-count').disabled=true;
     const r={dialog:[],replySequence:0,started,cast,topic:el('room-topic').value,live:!!bridge.data.roomAI,azure:!!bridge.data.azureSpeech,
       id:Date.now()+'-'+Math.random().toString(36).slice(2),timers:new Set(),count:0,who:0,utterance:0,
-      transcriptRows:new Map()};
+      transcriptRows:new Set()};
     run=r;el('room-start').hidden=true;el('free-read').hidden=true;el('room-start').disabled=true;el('room-topic').disabled=true;el('room-stop').hidden=false;
     guideButton.hidden=true;
     r.leave=()=>finish('');window.addEventListener('pagehide',r.leave);
@@ -2087,10 +2118,21 @@ function mountRoom(root, bridge, sound) {
       live(r).catch(()=>{if(run===r)finish('マイクの許可と通信状態を確認して、もう一度はじめてね。');});
     }else local(r);
   };
-  el('room-talk').onclick=()=>{if(run){if(run.child)submitVoice(run);else startListening(run);}};
+  el('room-talk').onclick=event=>{
+    if(event.detail>1)return;
+    const r=run;
+    if(!r || r.transcriptRows.size)return;
+    if(r.reviewing){
+      const words=el('voice-draft').value.trim();
+      if(!words)return;
+      r.reviewing=false;clearVoiceReview();el('room-form').hidden=false;
+      textTurn(r,words,true);
+    }else if(r.child)submitVoice(r);
+    else startListening(r);
+  };
   el('room-stop').onclick=()=>{const t=performance.now(),id=run?.id;finish('お話を終わりました。');measure('終わる',t,'完了',id);};
   el('room-form').onsubmit=e=>{e.preventDefault();const field=el('room-text'),words=field.value.trim();
-    if(run && words){const t=performance.now();field.value='';textTurn(run,words);measure('文字の送信・表示',t);}};
+    if(run && !run.reviewing && !run.transcriptRows.size && words){const t=performance.now();field.value='';textTurn(run,words);measure('文字の送信・表示',t);}};
   return {archive,measure,playGuide,goHome,stop:()=>{finish('');el('room-audio').hidden=true;},update(data){
     write(el('room-kind'),(data.roomAI?'AI音声会話（OpenAIにマイク音声を送ります）':data.memoryAI?'記事とこれまでのお話をもとにAIが返事をします。':'音声と文字で自分の考えを記録できます。')+(data.azureSpeech?' 題材と返事の読み上げにAzure Speechを使います。':''));
     el('refresh-news').hidden=!data.newMenu;
