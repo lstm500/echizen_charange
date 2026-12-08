@@ -1883,7 +1883,9 @@ function mountRoom(root, bridge, sound) {
     }
   }
   async function live(r) {
-    const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    // マイクの音声処理は使わない（Androidでは通話用マイクに切り替わり声が極端に小さくなる）。
+    // 会話は「自分で話す」を押している間だけマイクを有効にし、相手の声は止めてから聞くため、エコー除去がなくても相手の声は入らない。
+    const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
     if(run!==r){stream.getTracks().forEach(t=>t.stop());return;}
     r.stream=stream;
     const pc=new RTCPeerConnection(); r.pc=pc;
