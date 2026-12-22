@@ -476,7 +476,8 @@ def token_ruby(word, reading):
     return [(word, reading)]
 
 
-@lru_cache(maxsize=2048)
+# ふりがな付けの結果は、再描画をまたいで使い回す（lru_cache は再描画のたびに空になる）。
+@st.cache_resource(max_entries=4096, show_spinner=False)
 def text_readings(text):
     tokenizer, lock = news_tokenizer()
     spans = []
@@ -515,8 +516,8 @@ class StaticLabels(HTMLParser):
         self.labels.add(data)
 
 
-@lru_cache(maxsize=1)
-def static_readings():
+@st.cache_resource(max_entries=1, show_spinner=False)
+def static_readings(page_digest):
     labels = StaticLabels()
     labels.feed(GAME_HTML)
     js = GAME_JS
@@ -839,7 +840,7 @@ def main():
             st.session_state["oka_menu"] = current
     news={}
     topics={}
-    ruby = dict(static_readings())
+    ruby = dict(static_readings(hashlib.sha256((GAME_HTML + GAME_JS).encode()).hexdigest()))
     for i, card in enumerate(cards):
         key=f"news{i}"
         topics[key] = card["fact"] + " " + card["question"]
